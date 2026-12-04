@@ -69,3 +69,55 @@ def status() -> None:
     for a in rows:
         typer.echo(f"{a.id:<28} {a.kind:<5} {a.status:<12} {a.w}x{a.h}  {a.name}")
     typer.echo(json.dumps({"assets": len(rows)}))
+
+
+@app.command()
+def add(
+    prompt: str = typer.Argument(..., help="Short description of the sprite to generate."),
+    id: str | None = typer.Option(None, "--id", help="Asset ID (kebab-case)."),
+    kind: str = typer.Option("still", "--kind", help="Asset kind: still, fx, anim, tile."),
+    size: int = typer.Option(32, "--size", help="Target square dimensions in pixels."),
+    anchor: str = typer.Option("feet", "--anchor", help="Framing anchor: feet, center, top."),
+    seed: int = typer.Option(7, "--seed", help="Random seed for generation."),
+    n: int = typer.Option(4, "--n", help="Number of variants to generate."),
+    provider: str | None = typer.Option(None, "--provider", help="Generation provider (fake, rdflow)."),
+    caption: str = typer.Option("", "--caption", help="Explicit 120-200 word caption override."),
+    outline: bool = typer.Option(False, "--outline", help="Add 1px outline to sprite."),
+) -> None:
+    """Generate, normalize and add a new asset to the project library."""
+    from . import pipeline
+
+    ws = _ws()
+    if not ws.exists():
+        ws.ensure()
+
+    if kind != "still":
+        typer.echo(f"error: kind {kind!r} not supported in `add` (use `sfxg fx` for effects)")
+        raise typer.Exit(1)
+
+    asset = pipeline.run_add_still(
+        ws=ws,
+        prompt=prompt,
+        asset_id=id,
+        caption=caption,
+        size=size,
+        anchor=anchor,
+        seed=seed,
+        n=n,
+        provider_name=provider,
+        outline=outline,
+    )
+    typer.echo(f"generated asset: {asset.id} [{asset.status}] ({asset.w}x{asset.h})")
+    typer.echo(f"  stored at: {ws.resolve('assets', asset.id)}")
+
+
+@app.command()
+def regen(
+    asset_id: str = typer.Argument(..., help="Asset ID to regenerate byte-for-byte."),
+) -> None:
+    """Regenerate an asset byte-for-byte from stored metadata."""
+    from . import pipeline
+
+    ws = _ws()
+    asset = pipeline.run_regen(ws, asset_id)
+    typer.echo(f"regenerated asset: {asset.id} [{asset.status}]")
