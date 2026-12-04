@@ -15,6 +15,65 @@ fx_app = typer.Typer(no_args_is_help=True, help="Author, render and check pixelf
 app.add_typer(fx_app, name="fx")
 
 
+@fx_app.command(name="list")
+def fx_list(
+    pattern: str = typer.Argument("", help="Filter pattern (category or name)."),
+) -> None:
+    """List available pixelfx effects."""
+    from .providers.pixelfx import PixelFX
+
+    ws = _ws()
+    pfx = PixelFX(ws)
+    effects = pfx.list_effects(pattern)
+    for eff in effects:
+        typer.echo(eff)
+    typer.echo(f"\n{len(effects)} effects listed")
+
+
+@fx_app.command(name="new")
+def fx_new(
+    fx_id: str = typer.Argument(..., help="Effect ID: <category>/<name>."),
+    loop: bool = typer.Option(False, "--loop", help="Scaffold a looping effect."),
+) -> None:
+    """Scaffold a new procedural effect in project/fx/."""
+    from .providers.pixelfx import PixelFX
+
+    ws = _ws()
+    pfx = PixelFX(ws)
+    target = pfx.new_effect(fx_id, loop=loop)
+    typer.echo(f"scaffolded effect: {fx_id} -> {target}")
+
+
+@fx_app.command(name="check")
+def fx_check(
+    fx_id: str = typer.Argument(..., help="Effect ID: <category>/<name>."),
+) -> None:
+    """Verify an effect passes all animation, seam and safety checks."""
+    from .providers.pixelfx import PixelFX
+
+    ws = _ws()
+    pfx = PixelFX(ws)
+    ok, msg = pfx.check(fx_id)
+    typer.echo(msg)
+    if not ok:
+        raise typer.Exit(1)
+
+
+@fx_app.command(name="render")
+def fx_render(
+    fx_id: str = typer.Argument(..., help="Effect ID: <category>/<name>."),
+    seed: int = typer.Option(0, "--seed", help="Random seed for rendering."),
+) -> None:
+    """Render and ingest an effect using the master palette into the library."""
+    from .providers.pixelfx import PixelFX
+
+    ws = _ws()
+    pfx = PixelFX(ws)
+    asset = pfx.ingest(fx_id, seed=seed)
+    typer.echo(f"rendered and ingested fx: {asset.id} [{asset.status}] ({asset.w}x{asset.h})")
+    typer.echo(f"  stored at: {ws.resolve('assets', asset.id)}")
+
+
 @app.callback()
 def _root(workspace: Path | None = typer.Option(None, "--workspace", "-w", help="Workspace dir (default ./project).")):
     if workspace is not None:

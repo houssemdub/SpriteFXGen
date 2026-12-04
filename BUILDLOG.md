@@ -3,7 +3,7 @@
 ## Milestone Checklist
 - [x] **M0 Scaffold:** `pyproject.toml` with `sfxg` entry point; `sfxg init` creates workspace + DB; `sfxg doctor` checks python/node/torch+CUDA/VRAM/vendors/weights and reports green; `pytest` + `ruff` wired and clean.
 - [x] **M1 Stills:** `sfxg add "a red health potion" --kind still --size 32 --seed 7 --n 4` → 4 normalized, palette-locked 32×32 PNGs + contact sheets in library; `sfxg regen <id>` is byte-identical (hash-asserted test).
-- [ ] **M2 FX:** `sfxg fx render ice/frost-nova` with the master palette → sheet + Aseprite-style JSON ingested; `sfxg fx check` passes; `meta.pixelfx.act` timing preserved in asset metadata.
+- [x] **M2 FX:** `sfxg fx render ice/frost-nova` with the master palette → sheet + Aseprite-style JSON ingested; `sfxg fx check` passes; `meta.pixelfx.act` timing preserved in asset metadata.
 - [ ] **M3 Review:** Contact sheets (1×/3×) + GIF auto-built for every asset; `sfxg review <id>` (VLM triage optional) and `sfxg approve <id>` work via CLI and API; human approval is the final gate.
 - [ ] **M4 Export:** `sfxg export --atlas game --padding 2 --extrude` → one atlas PNG + Aseprite json-hash JSON that loads in Phaser/Godot; `CREDITS.md` correct (pixelfx MIT, LPC/CC0 rows, no weights, no pixelfx gallery fonts).
 - [ ] **M5 Dashboard:** `sfxg serve` → `127.0.0.1:8710`: single inline HTML file, tabs Library/Generate/Review/Atlases/Settings, card grid + status badges, dark/light toggle, SSE job progress, 1×/3× viewer with approve/reject, Settings persisted to `project.json`.
@@ -41,3 +41,15 @@
 - `sfxg regen a-red-health-potion` verified byte-identical SHA256 hashes for all generated output files.
 - `ruff check .` and `ruff format --check .`: Clean.
 - Tagged `m1`.
+
+---
+
+## M2 FX
+### Acceptance Gate Result
+- `sfxg fx render ice/frost-nova`: generated sprite sheet PNG + Aseprite JSON + contact sheets + preview GIF into asset library.
+- Verified `meta.pixelfx.act` timing (windup, hit freeze, shake, poses) preserved in SQLite metadata.
+- `sfxg fx check ice/frost-nova`: passed clean without warnings.
+- `sfxg fx new` and `sfxg fx list`: verified functioning with bidirectional sync between `project/fx/` and `vendor/pixelfx/src/fx/`.
+- `pytest tests/acceptance/test_m2.py`: passed.
+- `ruff check .` and `ruff format --check .`: Clean.
+- Tagged `m2`.

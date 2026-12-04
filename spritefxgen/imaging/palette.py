@@ -33,6 +33,23 @@ def palette_hash(colors: Sequence[str]) -> str:
     return hashlib.sha256(norm.encode()).hexdigest()[:16]
 
 
+def make_ramp(colors: Sequence[str], n: int = 8) -> list[str]:
+    """Extract a dark-to-bright color ramp from the given palette using luminance."""
+    if not colors:
+        return ["#000000", "#ffffff"]
+    if len(colors) <= n:
+        return list(colors)
+
+    parsed = [(c, parse_hex_color(c)) for c in colors]
+    # Calculate luminance
+    with_lum = [(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2], c) for c, rgb in parsed]
+    sorted_cols = [c for _, c in sorted(with_lum, key=lambda x: x[0])]
+
+    # Evenly pick n colors from darkest to brightest
+    indices = np.linspace(0, len(sorted_cols) - 1, n, dtype=int)
+    return [sorted_cols[idx] for idx in indices]
+
+
 def snap_to_palette(image: Image.Image, palette_colors: Sequence[str] | np.ndarray) -> Image.Image:
     """Snap non-transparent pixels to closest color in palette using Euclidean distance."""
     pal = palette_colors if isinstance(palette_colors, np.ndarray) else parse_palette(palette_colors)
