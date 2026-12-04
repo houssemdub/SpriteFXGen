@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# vendored clones are reproducible; doctor pins them
+vendor/
+
+# generated workspace (assets, DB, atlases, exports)
+project/
+
+# local artefacts
+records/
+outputs/
+*.log

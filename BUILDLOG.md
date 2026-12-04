@@ -1,0 +1,33 @@
+# BUILDLOG.md — SpriteFXGen Build Log
+
+## Milestone Checklist
+- [x] **M0 Scaffold:** `pyproject.toml` with `sfxg` entry point; `sfxg init` creates workspace + DB; `sfxg doctor` checks python/node/torch+CUDA/VRAM/vendors/weights and reports green; `pytest` + `ruff` wired and clean.
+- [ ] **M1 Stills:** `sfxg add "a red health potion" --kind still --size 32 --seed 7 --n 4` → 4 normalized, palette-locked 32×32 PNGs + contact sheets in library; `sfxg regen <id>` is byte-identical (hash-asserted test).
+- [ ] **M2 FX:** `sfxg fx render ice/frost-nova` with the master palette → sheet + Aseprite-style JSON ingested; `sfxg fx check` passes; `meta.pixelfx.act` timing preserved in asset metadata.
+- [ ] **M3 Review:** Contact sheets (1×/3×) + GIF auto-built for every asset; `sfxg review <id>` (VLM triage optional) and `sfxg approve <id>` work via CLI and API; human approval is the final gate.
+- [ ] **M4 Export:** `sfxg export --atlas game --padding 2 --extrude` → one atlas PNG + Aseprite json-hash JSON that loads in Phaser/Godot; `CREDITS.md` correct (pixelfx MIT, LPC/CC0 rows, no weights, no pixelfx gallery fonts).
+- [ ] **M5 Dashboard:** `sfxg serve` → `127.0.0.1:8710`: single inline HTML file, tabs Library/Generate/Review/Atlases/Settings, card grid + status badges, dark/light toggle, SSE job progress, 1×/3× viewer with approve/reject, Settings persisted to `project.json`.
+- [ ] **M6 Imports:** `sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"` → sliced, normalized, credited assets.
+- [ ] **M7 Polish:** Batch queue, Pixelorama round-trip (`--headless` export re-import), README quickstart that reproduces M1 from scratch, complete `sfxg --help`.
+
+---
+
+## M0 Scaffold
+### Plan
+1. Set up Python 3.12 virtual environment (`.venv`) for PyTorch cu121 compatibility (Python 3.14 lacks CUDA PyTorch wheels and RD Flow specifies 3.10-3.13).
+2. Install PyTorch with CUDA 12.1 and required pipeline dependencies (`transformers`, `huggingface_hub`, `safetensors`, `typer`, `fastapi`, `uvicorn`, `pillow`, `numpy`, `rectpack`, `httpx`, `pytest`, `ruff`).
+3. Verify vendored dependencies (`rd-flow-64` and `pixelfx`).
+4. Implement `spritefxgen/cli.py`, `config.py`, `db.py`, `doctor.py`.
+5. Pre-download RD Flow 64 safetensors model weights to Hugging Face cache so doctor checks pass fully offline.
+6. Create `tests/acceptance/test_m0.py` verifying entry point, workspace initialization, DB schema, doctor reporting green, and path traversal guards.
+7. Run `pytest` and `ruff check`/`format`.
+
+### Decisions & Deviations
+- **Python version:** System default is Python 3.14. PyTorch cu121 wheels do not exist for 3.14 on Windows; initialized `.venv` using `py -3.12` to satisfy `vendor/rd-flow-64`'s requirement (3.10–3.13) and PyTorch CUDA support.
+- **RD Flow Weights:** Downloaded `Retro-Diffusion/rd-flow-64` (`rd-flow-64.safetensors`, 517 MB) to HF cache during environment setup so `sfxg doctor` passes with green status.
+
+### Acceptance Gate Result
+- `pytest tests/acceptance/test_m0.py`: 4 passed in 1.61s.
+- `ruff check .`: Clean.
+- `ruff format --check .`: Clean.
+- `sfxg doctor`: 100% green across python, node, torch, cuda, vendors, weights, palette.hex, and sfxg.db.
