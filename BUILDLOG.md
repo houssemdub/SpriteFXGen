@@ -4,7 +4,7 @@
 - [x] **M0 Scaffold:** `pyproject.toml` with `sfxg` entry point; `sfxg init` creates workspace + DB; `sfxg doctor` checks python/node/torch+CUDA/VRAM/vendors/weights and reports green; `pytest` + `ruff` wired and clean.
 - [x] **M1 Stills:** `sfxg add "a red health potion" --kind still --size 32 --seed 7 --n 4` → 4 normalized, palette-locked 32×32 PNGs + contact sheets in library; `sfxg regen <id>` is byte-identical (hash-asserted test).
 - [x] **M2 FX:** `sfxg fx render ice/frost-nova` with the master palette → sheet + Aseprite-style JSON ingested; `sfxg fx check` passes; `meta.pixelfx.act` timing preserved in asset metadata.
-- [ ] **M3 Review:** Contact sheets (1×/3×) + GIF auto-built for every asset; `sfxg review <id>` (VLM triage optional) and `sfxg approve <id>` work via CLI and API; human approval is the final gate.
+- [x] **M3 Review:** Contact sheets (1×/3×) + GIF auto-built for every asset; `sfxg review <id>` (VLM triage optional) and `sfxg approve <id>` work via CLI and API; human approval is the final gate.
 - [ ] **M4 Export:** `sfxg export --atlas game --padding 2 --extrude` → one atlas PNG + Aseprite json-hash JSON that loads in Phaser/Godot; `CREDITS.md` correct (pixelfx MIT, LPC/CC0 rows, no weights, no pixelfx gallery fonts).
 - [ ] **M5 Dashboard:** `sfxg serve` → `127.0.0.1:8710`: single inline HTML file, tabs Library/Generate/Review/Atlases/Settings, card grid + status badges, dark/light toggle, SSE job progress, 1×/3× viewer with approve/reject, Settings persisted to `project.json`.
 - [ ] **M6 Imports:** `sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"` → sliced, normalized, credited assets.
@@ -53,3 +53,15 @@
 - `pytest tests/acceptance/test_m2.py`: passed.
 - `ruff check .` and `ruff format --check .`: Clean.
 - Tagged `m2`.
+
+---
+
+## M3 Review
+### Acceptance Gate Result
+- Contact sheets (1x/3x) and preview GIFs verified generated for all assets.
+- `sfxg review <id>` implemented with programmatic rubric and optional local Ollama VLM triage, logging records to `reviews` table.
+- Verified human approval is the final gate: VLM cannot transition an asset to `approved`.
+- `sfxg approve <id>` and `sfxg reject <id>` verified working via CLI and FastAPI REST API.
+- `pytest tests/acceptance/test_m3.py`: passed.
+- `ruff check .` and `ruff format --check .`: Clean.
+- Tagged `m3`.

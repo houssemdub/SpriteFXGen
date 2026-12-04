@@ -180,3 +180,51 @@ def regen(
     ws = _ws()
     asset = pipeline.run_regen(ws, asset_id)
     typer.echo(f"regenerated asset: {asset.id} [{asset.status}]")
+
+
+@app.command()
+def review(
+    asset_id: str = typer.Argument(..., help="Asset ID to review."),
+    vlm: bool = typer.Option(True, "--vlm/--no-vlm", help="Enable VLM triage with local Ollama."),
+) -> None:
+    """Triage an asset with visual rubric and optional local VLM."""
+    from . import pipeline
+
+    ws = _ws()
+    report = pipeline.review_asset(ws, asset_id, use_vlm=vlm)
+    verdict = report.get("verdict", "unknown").upper()
+    score = report.get("score", 0)
+    typer.echo(f"review for {asset_id}: {verdict} (score: {score}/100)")
+    issues = report.get("issues", [])
+    if issues:
+        typer.echo("issues found:")
+        for iss in issues:
+            typer.echo(f"  [{iss.get('severity', 'info')}] {iss.get('what')} ({iss.get('where')})")
+    else:
+        typer.echo("  no issues found")
+
+
+@app.command()
+def approve(
+    asset_id: str = typer.Argument(..., help="Asset ID to approve."),
+    note: str = typer.Option("", "--note", help="Optional approval comment."),
+) -> None:
+    """Approve an asset (human approval gate)."""
+    from . import pipeline
+
+    ws = _ws()
+    asset = pipeline.approve_asset(ws, asset_id, note=note)
+    typer.echo(f"approved asset: {asset.id} [{asset.status}]")
+
+
+@app.command()
+def reject(
+    asset_id: str = typer.Argument(..., help="Asset ID to reject."),
+    reason: str = typer.Option("", "--reason", help="Reason for rejection."),
+) -> None:
+    """Reject an asset."""
+    from . import pipeline
+
+    ws = _ws()
+    asset = pipeline.reject_asset(ws, asset_id, reason=reason)
+    typer.echo(f"rejected asset: {asset.id} [{asset.status}]")

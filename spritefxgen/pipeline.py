@@ -237,3 +237,88 @@ def run_regen(ws: config.Workspace, asset_id: str) -> db.Asset:
         provider_name=provider_name,
         outline=outline,
     )
+
+
+def review_asset(
+    ws: config.Workspace,
+    asset_id: str,
+    use_vlm: bool = True,
+) -> dict[str, Any]:
+    """Run VLM / rubric triage and record verdict in reviews table."""
+    from .review.vlm import triage_asset
+
+    aid = config.validate_asset_id(asset_id)
+    conn = db.init_db(ws.db_path)
+    asset = db.get_asset(conn, aid)
+    if asset is None:
+        conn.close()
+        raise ValueError(f"asset not found: {aid}")
+
+    report = triage_asset(ws, asset, use_ollama=use_vlm)
+    db.add_review(
+        conn,
+        asset_id=aid,
+        reviewer="vlm",
+        verdict=report["verdict"],
+        issues=report["issues"],
+    )
+    conn.close()
+    return report
+
+
+def approve_asset(
+    ws: config.Workspace,
+    asset_id: str,
+    note: str = "",
+) -> db.Asset:
+    """Human approval gate: transitions status to approved."""
+    aid = config.validate_asset_id(asset_id)
+    conn = db.init_db(ws.db_path)
+    asset = db.get_asset(conn, aid)
+    if asset is None:
+        conn.close()
+        raise ValueError(f"asset not found: {aid}")
+
+    transition_status(conn, aid, asset.status, "approved")
+    issues = [{"severity": "info", "what": note, "where": "human", "fix": ""}] if note else []
+    db.add_review(
+        conn,
+        asset_id=aid,
+        reviewer="human",
+        verdict="pass",
+        issues=issues,
+    )
+    final_asset = db.get_asset(conn, aid)
+    conn.close()
+    if final_asset is None:
+        raise RuntimeError(f"failed to load approved asset: {aid}")
+    return final_asset
+
+
+def reject_asset(
+    ws: config.Workspace,
+    asset_id: str,
+    reason: str = "",
+) -> db.Asset:
+    """Human rejection gate: transitions status to rejected."""
+    aid = config.validate_asset_id(asset_id)
+    conn = db.init_db(ws.db_path)
+    asset = db.get_asset(conn, aid)
+    if asset is None:
+        conn.close()
+        raise ValueError(f"asset not found: {aid}")
+
+    transition_status(conn, aid, asset.status, "rejected")
+    issues = [{"severity": "blocker", "what": reason or "rejected by human", "where": "asset", "fix": "re-generate"}]
+    db.add_review(
+        conn,
+        asset_id=aid,
+        reviewer="human",
+        verdict="reject",
+        issues=issues,
+    )
+    final_asset = db.get_asset(conn, aid)
+    conn.close()
+    if final_asset is None:
+        raise RuntimeError(f"failed to load rejected asset: {aid}")
+    return final_asset
