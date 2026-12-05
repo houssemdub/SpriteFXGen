@@ -158,6 +158,17 @@ sfxg add <PROMPT> [OPTIONS]
 - `--provider <fake|rdflow>`: Diffusion provider override (default: configured in `project.json`).
 - `--caption <TEXT>`: Explicit 120–200 word caption overriding the automated caption expander.
 - `--outline`: Apply a 1px dark contour outline to the sprite.
+- `--animate / --no-animate`: Auto-synthesize action state animations (`idle`, `walk`, `attack`, `hurt`, `death`).
+
+---
+
+### `sfxg animate`
+Synthesize smooth procedural pixel-art animations from any base sprite.
+```bash
+sfxg animate <ASSET_ID> [OPTIONS]
+```
+- `--actions <idle,walk,attack,hurt,death|all>`: Action states to synthesize (default: `"all"`).
+- `--fps <INT>`: Playback frames per second (default: `10`).
 
 ---
 
@@ -354,7 +365,27 @@ Unlike standard bilinear or bicubic resampling which blend colors and introduce 
 
 ---
 
-## 9. Atlas Packing & Extrusion
+## 9. Procedural Pixel-Art Animation Engine (`animator.py`)
+
+A standalone sprite is given lifelike organic movement using mathematical pixel-grid transformations that preserve pixel sharpness and master palette locking.
+
+### Action State Specifications
+1. **`idle` (Breathing & Subtle Bob):**
+   - Applies a sinusoidal vertical wave displacement coupled with chest breathing expansion.
+   - Feet remain anchored to the floor while upper torso and head oscillate organically.
+   - Automatically replaces erratic multi-seed preview GIFs with smooth breathing motion.
+2. **`walk` (Cyclic 8-Frame Stride):**
+   - Rhythmic alternating foot displacement with torso drop on contact frames and forward/backward body tilt.
+3. **`attack` (6-Frame Combat Strike):**
+   - Anticipation windup (pulling back -3px), explosive forward lunge (+5px), dynamic pixelated slash arc particles on impact, and recoil recovery.
+4. **`hurt` (4-Frame Impact Reaction):**
+   - Frame 0 white/palette hit flash, -3px backward knockback jolt, vertical shake, and ease back into resting stance.
+5. **`death` (7-Frame Dramatic Collapse):**
+   - Hit stagger, knees buckling downward (40% vertical squash), ground contact, and settling flat on the ground.
+
+---
+
+## 10. Atlas Packing & Extrusion
 
 ### MaxRects Bin Packing (`spritefxgen/imaging/packer.py`)
 - Employs `rectpack` using the MaxRects Bottom-Left / Short-Side-Fit (`MaxRectsBlsf`) algorithm.

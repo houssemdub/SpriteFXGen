@@ -49,6 +49,35 @@ def make_preview_gif(
     return scaled[0]
 
 
+def save_gif(
+    images: Sequence[Image.Image],
+    out_path: Path,
+    duration_ms: int = 100,
+    scale: int = 2,
+) -> Path:
+    """Save an animated GIF from a sequence of images."""
+    if not images:
+        raise ValueError("no images to save GIF")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    scaled = [
+        img.resize((img.width * scale, img.height * scale), resample=Image.Resampling.NEAREST).convert("RGBA")
+        for img in images
+    ]
+    if len(scaled) == 1:
+        scaled[0].save(out_path, format="GIF")
+    else:
+        scaled[0].save(
+            out_path,
+            format="GIF",
+            save_all=True,
+            append_images=scaled[1:],
+            duration=duration_ms,
+            loop=0,
+            disposal=2,
+        )
+    return out_path
+
+
 def save_asset_previews(
     images: Sequence[Image.Image],
     out_dir: Path,

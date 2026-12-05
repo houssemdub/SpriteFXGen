@@ -177,3 +177,27 @@
 - Comprehensive `README.md` authored with architecture overview, golden rules, command reference, and M1 quickstart.
 - `ruff check .` and `ruff format --check .`: Clean.
 - Tagged `m7`.
+
+---
+
+## Post-M7 Enhancement: Living Procedural Animation Engine
+### Objective
+Address erratic multi-seed preview transitions by implementing a dedicated pixel-art animation engine that synthesizes living game action states (`idle`, `walk`, `attack`, `hurt`, `death`) from any base sprite while preserving pixel-grid alignment and master palette locking.
+
+### Implementations
+1. **`spritefxgen/imaging/animator.py`:**
+   - `idle`: Sinusoidal vertical breathing and chest expansion.
+   - `walk`: 8-frame cyclic stride with hip division and torso tilt.
+   - `attack`: 6-frame combat strike with anticipation, forward lunge, and dynamic impact slash arc particles.
+   - `hurt`: 4-frame damage recoil with frame 0 impact flash and knockback jolt.
+   - `death`: 7-frame collapse from hit stagger to buckling knees and flat ground rest.
+2. **Pipeline & Atlas Integration:**
+   - `sfxg animate <id>` command.
+   - Replaced multi-seed variant cycling in `preview.gif` with organic breathing idle animation.
+   - Atlas packer packs all action states with discrete Aseprite tags: `<id>-idle`, `<id>-walk`, `<id>-attack`, `<id>-hurt`, `<id>-death`.
+3. **Web Dashboard Action Studio:**
+   - Real-time action state switcher pills (`Idle`, `Walk`, `Attack`, `Hurt`, `Death`).
+   - One-click `⚡ Synthesize All Actions` and quick-animate card buttons.
+4. **Acceptance Testing:**
+   - Added `tests/acceptance/test_animator.py` (3 passed).
+   - Full test suite: 22 passed in 46s. Clean ruff formatting.

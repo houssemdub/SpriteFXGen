@@ -630,6 +630,28 @@
             <button class="btn btn-danger" onclick="rejectCurrentAsset()">Reject</button>
           </div>
 
+          <!-- ACTION SUITE STUDIO -->
+          <div class="panel" style="margin-top: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
+              <div>
+                <h3 style="font-size: 15px;">🎮 Action State Animations</h3>
+                <p style="font-size: 12px; color: var(--text-muted);">Fluid procedural animations baked with pixel-grid preservation</p>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-synthesize-actions" onclick="synthesizeActionsForCurrent()">⚡ Synthesize All Actions</button>
+            </div>
+            <div id="action-state-pills" style="display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap;">
+              <button class="btn btn-sm btn-outline active action-pill" data-act="idle" onclick="switchActionState('idle')">Idle (Breathing)</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="walk" onclick="switchActionState('walk')">Walk (Stride)</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="attack" onclick="switchActionState('attack')">Attack (Strike)</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="hurt" onclick="switchActionState('hurt')">Hurt (Recoil)</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="death" onclick="switchActionState('death')">Death (Collapse)</button>
+            </div>
+            <div class="viewer-canvas-box" style="height: 180px; max-width: 320px; margin: 0 auto;">
+              <img id="review-action-img" src="" alt="Action Animation" style="max-height: 140px;">
+            </div>
+            <div id="action-status-msg" style="text-align: center; font-size: 12px; color: var(--text-muted); margin-top: 8px;"></div>
+          </div>
+
           <div style="margin-top: 20px;">
             <h3 style="font-size: 15px; margin-bottom: 10px;">Review History & Rubric Reports</h3>
             <div id="review-reports">
@@ -832,9 +854,11 @@
               <span>${a.kind}</span> &bull;
               <span>${a.w}x${a.h}</span> &bull;
               <span>${a.provider}</span>
+              ${a.meta && a.meta.actions ? `&bull; <span style="color: var(--accent); font-weight: 600;">✦ ${Object.keys(a.meta.actions).length} actions</span>` : ''}
             </div>
             <div class="card-actions">
               <button class="btn btn-outline btn-sm" onclick="inspectAsset('${a.id}')">Inspect</button>
+              ${a.kind === 'still' ? `<button class="btn btn-outline btn-sm" onclick="quickAnimate('${a.id}')">⚡ Animate</button>` : ''}
               ${a.status !== 'approved' && a.status !== 'exported' ? `<button class="btn btn-accent btn-sm" onclick="quickApprove('${a.id}')">Approve</button>` : ''}
               ${a.status !== 'rejected' ? `<button class="btn btn-danger btn-sm" onclick="quickReject('${a.id}')">Reject</button>` : ''}
             </div>
@@ -954,6 +978,8 @@
       }
     }
 
+    let currentActionState = 'idle';
+
     async function loadReviewAsset() {
       const id = document.getElementById('review-select').value;
       if (!id) {
@@ -964,7 +990,68 @@
       document.getElementById('review-content').style.display = 'block';
       document.getElementById('review-img-1x').src = `/assets/${id}/contact_1x.png?t=${Date.now()}`;
       document.getElementById('review-img-3x').src = `/assets/${id}/contact_3x.png?t=${Date.now()}`;
+      switchActionState('idle');
       loadReviewReports(id);
+    }
+
+    function switchActionState(act) {
+      currentActionState = act;
+      document.querySelectorAll('.action-pill').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-act') === act);
+      });
+      const img = document.getElementById('review-action-img');
+      const statusMsg = document.getElementById('action-status-msg');
+      if (!currentAsset) return;
+
+      const actions = currentAsset.meta?.actions || {};
+      if (actions[act]) {
+        img.src = `/assets/${currentAsset.id}/anim_${act}.gif?t=${Date.now()}`;
+        img.style.display = 'block';
+        statusMsg.textContent = `${act.toUpperCase()}: ${actions[act].frames} frames @ ${actions[act].duration_ms}ms per frame`;
+      } else {
+        // Fallback to preview.gif or idle
+        img.src = `/assets/${currentAsset.id}/preview.gif?t=${Date.now()}`;
+        img.style.display = 'block';
+        statusMsg.textContent = `${act.toUpperCase()} not synthesized yet. Click "⚡ Synthesize All Actions" above!`;
+      }
+    }
+
+    async function synthesizeActionsForCurrent() {
+      if (!currentAsset) return;
+      const btn = document.getElementById('btn-synthesize-actions');
+      btn.textContent = '⚡ Synthesizing...';
+      try {
+        const res = await fetch(`/api/assets/${currentAsset.id}/animate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actions: ['idle', 'walk', 'attack', 'hurt', 'death'], fps: 10 })
+        });
+        if (res.ok) {
+          await loadAssets();
+          currentAsset = assets.find(a => a.id === currentAsset.id);
+          switchActionState(currentActionState);
+          btn.textContent = '✔ Done!';
+          setTimeout(() => { btn.textContent = '⚡ Synthesize All Actions'; }, 2000);
+        } else {
+          btn.textContent = 'Failed';
+        }
+      } catch (err) {
+        alert('Action synthesis error: ' + err.message);
+        btn.textContent = '⚡ Synthesize All Actions';
+      }
+    }
+
+    async function quickAnimate(id) {
+      try {
+        const res = await fetch(`/api/assets/${id}/animate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actions: ['idle', 'walk', 'attack', 'hurt', 'death'], fps: 10 })
+        });
+        if (res.ok) await loadAssets();
+      } catch (err) {
+        console.error(err);
+      }
     }
 
     async function loadReviewReports(id) {

@@ -11,7 +11,8 @@ from typing import Any
 from PIL import Image
 
 from . import config, credits, db
-from .imaging.contactsheet import save_asset_previews
+from .imaging.animator import animate_idle, generate_action_suite
+from .imaging.contactsheet import make_contact_sheet, save_gif
 from .imaging.normalize import normalize_sprite
 from .imaging.packer import FrameInput, pack_atlas
 from .imaging.palette import palette_hash, parse_palette
@@ -167,8 +168,15 @@ def run_add_still(
             normalized_images.append(norm_img)
             variant_hashes.append(file_sha256(out_file))
 
-        # Build contact sheets and preview GIF
-        save_asset_previews(normalized_images, asset_dir)
+        # Build contact sheets showing all generated variants
+        c1 = make_contact_sheet(normalized_images, scale=1)
+        c1.save(asset_dir / "contact_1x.png")
+        c3 = make_contact_sheet(normalized_images, scale=3)
+        c3.save(asset_dir / "contact_3x.png")
+
+        # Synthesize organic breathing idle motion for preview.gif so the sprite feels alive!
+        idle_frames = animate_idle(normalized_images[0], palette_colors=pal_arr)
+        save_gif(idle_frames, asset_dir / "preview.gif", duration_ms=100)
 
         # Update metadata
         meta: dict[str, Any] = {
@@ -325,6 +333,74 @@ def reject_asset(
     return final_asset
 
 
+def animate_asset(
+    ws: config.Workspace,
+    asset_id: str,
+    actions: list[str] | None = None,
+    fps: int = 10,
+) -> db.Asset:
+    """Synthesize complete action state animations (idle, walk, attack, hurt, death) for an asset."""
+    aid = config.validate_asset_id(asset_id)
+    conn = db.init_db(ws.db_path)
+    asset = db.get_asset(conn, aid)
+    if asset is None:
+        conn.close()
+        raise ValueError(f"asset not found: {aid}")
+
+    asset_dir = ws.resolve(asset.path)
+    var_file = asset_dir / "00.png"
+    if not var_file.is_file():
+        pngs = [
+            p
+            for p in sorted(asset_dir.glob("*.png"))
+            if not p.name.startswith("contact_") and not p.name.startswith("anim_") and p.name != "preview.gif"
+        ]
+        if not pngs:
+            conn.close()
+            raise FileNotFoundError(f"no base sprite found for {aid}")
+        var_file = pngs[0]
+
+    base_img = Image.open(var_file).convert("RGBA")
+    pal_arr = parse_palette(ws.colors())
+
+    suite = generate_action_suite(base_img, actions=actions, palette_colors=pal_arr)
+
+    actions_meta = asset.meta.get("actions", {})
+    actions_dir = asset_dir / "actions"
+    actions_dir.mkdir(parents=True, exist_ok=True)
+
+    dur = 1000 // fps if fps > 0 else 100
+
+    for act_name, frame_list in suite.items():
+        act_dir = actions_dir / act_name
+        act_dir.mkdir(parents=True, exist_ok=True)
+
+        for idx, f in enumerate(frame_list):
+            f.save(act_dir / f"{idx:02d}.png")
+
+        gif_path = asset_dir / f"anim_{act_name}.gif"
+        save_gif(frame_list, gif_path, duration_ms=dur)
+
+        actions_meta[act_name] = {
+            "frames": len(frame_list),
+            "duration_ms": dur,
+            "gif": f"anim_{act_name}.gif",
+        }
+
+    # If idle was generated, update the primary preview.gif
+    if "idle" in suite:
+        save_gif(suite["idle"], asset_dir / "preview.gif", duration_ms=dur)
+
+    meta = asset.meta
+    meta["actions"] = actions_meta
+    db.update_asset(conn, aid, meta_json=json.dumps(meta))
+    updated_asset = db.get_asset(conn, aid)
+    conn.close()
+    if updated_asset is None:
+        raise RuntimeError(f"failed to reload asset: {aid}")
+    return updated_asset
+
+
 def export_atlas(
     ws: config.Workspace,
     atlas_name: str = "game",
@@ -362,7 +438,9 @@ def export_atlas(
                     pngs = [
                         p
                         for p in sorted(asset_dir.glob("*.png"))
-                        if not p.name.startswith("contact_") and p.name != "preview.png"
+                        if not p.name.startswith("contact_")
+                        and not p.name.startswith("anim_")
+                        and p.name != "preview.gif"
                     ]
                     if pngs:
                         var_file = pngs[0]
@@ -378,6 +456,24 @@ def export_atlas(
                         pivot=default_pivot,
                     )
                 )
+
+                # Export all additional action state frames if synthesized!
+                actions_meta = asset.meta.get("actions", {})
+                for act_name, act_info in actions_meta.items():
+                    act_dir = asset_dir / "actions" / act_name
+                    if act_dir.is_dir():
+                        act_pngs = sorted(act_dir.glob("*.png"))
+                        dur = int(act_info.get("duration_ms", 100))
+                        for f_idx, p in enumerate(act_pngs):
+                            frames.append(
+                                FrameInput(
+                                    id=f"{asset.id}-{act_name} {f_idx}",
+                                    image=Image.open(p).convert("RGBA"),
+                                    duration_ms=dur,
+                                    tag=f"{asset.id}-{act_name}",
+                                    pivot=default_pivot,
+                                )
+                            )
 
             elif asset.kind == "fx":
                 sheet_json_path = asset_dir / "sheet.json"

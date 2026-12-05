@@ -142,6 +142,7 @@ def add(
     provider: str | None = typer.Option(None, "--provider", help="Generation provider (fake, rdflow)."),
     caption: str = typer.Option("", "--caption", help="Explicit 120-200 word caption override."),
     outline: bool = typer.Option(False, "--outline", help="Add 1px outline to sprite."),
+    animate: bool = typer.Option(False, "--animate", help="Synthesize fluid action animations."),
 ) -> None:
     """Generate, normalize and add a new asset to the project library."""
     from . import pipeline
@@ -166,6 +167,8 @@ def add(
         provider_name=provider,
         outline=outline,
     )
+    if animate:
+        pipeline.animate_asset(ws, asset.id)
     typer.echo(f"generated asset: {asset.id} [{asset.status}] ({asset.w}x{asset.h})")
     typer.echo(f"  stored at: {ws.resolve('assets', asset.id)}")
 
@@ -365,6 +368,32 @@ def edit(
         typer.echo("Pixelorama binary not found on PATH or project.json.")
         typer.echo("After editing, re-import using:")
         typer.echo(f"  sfxg edit {aid} --reimport <path_to_saved.png>")
+
+
+@app.command()
+def animate(
+    asset_id: str = typer.Argument(..., help="Asset ID to animate."),
+    actions: str = typer.Option("all", "--actions", help="Actions: idle,walk,attack,hurt,death or 'all'."),
+    fps: int = typer.Option(10, "--fps", help="Animation playback speed in FPS."),
+) -> None:
+    """Synthesize living procedural pixel-art animations (idle, walk, attack, hurt, death)."""
+    from . import pipeline
+
+    ws = _ws()
+    if actions == "all":
+        act_list = ["idle", "walk", "attack", "hurt", "death"]
+    else:
+        act_list = [a.strip() for a in actions.split(",") if a.strip()]
+
+    try:
+        asset = pipeline.animate_asset(ws, asset_id, actions=act_list, fps=fps)
+    except Exception as exc:
+        typer.echo(f"animation error: {exc}")
+        raise typer.Exit(1) from exc
+
+    typer.echo(f"synthesized animations for {asset.id}:")
+    for act, info in asset.meta.get("actions", {}).items():
+        typer.echo(f"  - {act:<8}: {info['frames']} frames ({info['duration_ms']}ms/frame)")
 
 
 if __name__ == "__main__":

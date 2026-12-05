@@ -58,6 +58,11 @@ class GenerateRequest(BaseModel):
     outline: bool = False
 
 
+class AnimateRequest(BaseModel):
+    actions: list[str] = ["idle", "walk", "attack", "hurt", "death"]
+    fps: int = 10
+
+
 class ExpandRequest(BaseModel):
     prompt: str
 
@@ -246,6 +251,21 @@ def reject_asset(asset_id: str, req: RejectRequest = RejectRequest()) -> dict[st
         return {"status": "rejected", "asset_id": asset.id}
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/assets/{asset_id}/animate")
+def animate_asset_endpoint(asset_id: str, req: AnimateRequest = AnimateRequest()) -> dict[str, Any]:
+    ws = _ws()
+    try:
+        asset = pipeline.animate_asset(ws, asset_id, actions=req.actions, fps=req.fps)
+        broadcast_event({"type": "asset", "asset_id": asset.id, "status": asset.status})
+        return {
+            "status": "ok",
+            "asset_id": asset.id,
+            "actions": asset.meta.get("actions", {}),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/assets/{asset_id}/reviews")

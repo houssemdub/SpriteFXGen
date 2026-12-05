@@ -26,6 +26,7 @@ All project milestones defined in `SPEC.md` are completed, tested, and tagged in
 ## Key Features
 
 - **Diffusion Sprites:** RD Flow 64 integration generating 64×64 pixel art sprites with palette locking and deterministic seeds.
+- **Procedural Action Animations:** Dedicated animation engine that transforms any still sprite into fluid action loops: **Idle** (breathing & bob), **Walk** (cyclic stride), **Attack** (windup, lunge & slash arc), **Hurt** (impact flash & recoil), and **Death** (collapse).
 - **Procedural VFX:** Pixelfx integration rendering combat, elemental, and environmental VFX into Aseprite-compatible sprite sheets with preserved act timing.
 - **Image Normalization:** Pure functional imaging pipeline (`k-centroid` downscaling, palette snapping, bounding box trimming, feet-anchor canvas framing, optional 1px outlines).
 - **Automated Contact Sheets:** Every asset gets `contact_1x.png`, `contact_3x.png` (nearest-neighbor), and animated `preview.gif`.
@@ -111,6 +112,7 @@ sfxg serve
 | `sfxg doctor [--json]` | Validate Python, Node, PyTorch, CUDA, VRAM, vendors, weights, and DB. |
 | `sfxg status` | List assets in the library and their pipeline states. |
 | `sfxg add <prompt> [--size N] [--seed S] [--n N] [--anchor feet\|center\|top]` | Generate and normalize still sprites. |
+| `sfxg animate <id> [--actions all\|idle,walk,attack,hurt,death] [--fps 10]` | Synthesize living procedural animations for an asset. |
 | `sfxg regen <id>` | Re-generate an asset byte-for-byte from its stored metadata. |
 | `sfxg review <id> [--vlm/--no-vlm]` | Triage an asset with visual rubric and local Ollama VLM. |
 | `sfxg approve <id> [--note NOTE]` | Transition asset state to `approved` (human approval gate). |
