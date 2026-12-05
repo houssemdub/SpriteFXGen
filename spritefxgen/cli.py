@@ -365,3 +365,7 @@ def edit(
         typer.echo("Pixelorama binary not found on PATH or project.json.")
         typer.echo("After editing, re-import using:")
         typer.echo(f"  sfxg edit {aid} --reimport <path_to_saved.png>")
+
+
+if __name__ == "__main__":
+    app()
