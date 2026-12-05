@@ -8,7 +8,7 @@
 - [x] **M4 Export:** `sfxg export --atlas game --padding 2 --extrude` → one atlas PNG + Aseprite json-hash JSON that loads in Phaser/Godot; `CREDITS.md` correct (pixelfx MIT, LPC/CC0 rows, no weights, no pixelfx gallery fonts).
 - [x] **M5 Dashboard:** `sfxg serve` → `127.0.0.1:8710`: single inline HTML file, tabs Library/Generate/Review/Atlases/Settings, card grid + status badges, dark/light toggle, SSE job progress, 1×/3× viewer with approve/reject, Settings persisted to `project.json`.
 - [x] **M6 Imports:** `sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"` → sliced, normalized, credited assets.
-- [ ] **M7 Polish:** Batch queue, Pixelorama round-trip (`--headless` export re-import), README quickstart that reproduces M1 from scratch, complete `sfxg --help`.
+- [x] **M7 Polish:** Batch queue, Pixelorama round-trip (`--headless` export re-import), README quickstart that reproduces M1 from scratch, complete `sfxg --help`.
 
 ---
 
@@ -167,3 +167,13 @@
    - Verify Pixelorama headless roundtrip command handling / mock headless export.
    - Verify CLI help completeness.
 6. Verify acceptance gate and ruff checks.
+
+### Acceptance Gate Result
+- `pytest tests/acceptance/test_m7.py`: passed (3 passed).
+- Complete test suite (`pytest`): 19 passed across all milestones M0 to M7 (both CPU and real RTX 3080 GPU generation).
+- Batch queue runner verified with JSON manifest parsing and SQLite `jobs` table logging.
+- Pixelorama headless export command format & reimport roundtrip verified.
+- Complete Typer CLI `--help` and subcommand documentation verified.
+- Comprehensive `README.md` authored with architecture overview, golden rules, command reference, and M1 quickstart.
+- `ruff check .` and `ruff format --check .`: Clean.
+- Tagged `m7`.

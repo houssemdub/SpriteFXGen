@@ -307,3 +307,61 @@ def serve(
 
     typer.echo(f"starting SpriteFXGen dashboard on http://{host}:{port}")
     uvicorn.run(fastapi_app, host=host, port=port)
+
+
+@app.command()
+def batch(
+    manifest: Path = typer.Argument(..., help="Path to JSON manifest containing sprite specs."),
+    provider: str | None = typer.Option(None, "--provider", help="Provider override (fake, rdflow)."),
+) -> None:
+    """Execute batch sprite generation from a manifest file with job queue logging."""
+    from .queue import parse_manifest, run_batch_sync
+
+    ws = _ws()
+    try:
+        items = parse_manifest(manifest)
+        typer.echo(f"processing batch of {len(items)} items from {manifest.name}...")
+        completed = run_batch_sync(ws, items, provider_override=provider)
+        typer.echo(f"batch completed successfully: {len(completed)} assets generated")
+    except Exception as exc:
+        typer.echo(f"batch execution error: {exc}")
+        raise typer.Exit(1) from exc
+
+
+@app.command()
+def edit(
+    asset_id: str = typer.Argument(..., help="Asset ID to edit or reimport."),
+    reimport: Path | None = typer.Option(
+        None, "--reimport", help="Path to edited PNG from Pixelorama to normalize and ingest."
+    ),
+) -> None:
+    """Launch Pixelorama for editing or reimport an externally edited sprite."""
+    import subprocess
+
+    from . import pixelorama
+
+    ws = _ws()
+    aid = config.validate_asset_id(asset_id)
+    if reimport is not None:
+        try:
+            asset = pixelorama.reimport_pixelorama(ws, aid, reimport)
+            typer.echo(f"reimported and normalized asset: {asset.id} [{asset.status}]")
+        except Exception as exc:
+            typer.echo(f"reimport error: {exc}")
+            raise typer.Exit(1) from exc
+        return
+
+    bin_path = pixelorama.find_pixelorama(ws)
+    asset_file = ws.resolve("assets", aid, "00.png")
+    if not asset_file.is_file():
+        typer.echo(f"error: asset file not found for {aid}")
+        raise typer.Exit(1)
+
+    if bin_path:
+        typer.echo(f"opening {asset_file.name} in Pixelorama: {bin_path}")
+        subprocess.Popen([bin_path, str(asset_file)])
+    else:
+        typer.echo(f"asset ready for editing at: {asset_file}")
+        typer.echo("Pixelorama binary not found on PATH or project.json.")
+        typer.echo("After editing, re-import using:")
+        typer.echo(f"  sfxg edit {aid} --reimport <path_to_saved.png>")
