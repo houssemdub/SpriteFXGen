@@ -567,6 +567,16 @@
               <option value="rdflow">RD Flow 64 (Local Diffusion)</option>
             </select>
           </div>
+          <div class="form-group">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <label>Detailed Caption (120–200 words)</label>
+              <button class="btn btn-outline btn-sm" type="button" onclick="autoExpandPrompt()" style="margin-bottom: 4px;">✨ Auto-Expand</button>
+            </div>
+            <textarea id="gen-caption" rows="4" placeholder="RD Flow 64 requires 120-200 word descriptions of parts, pose, framing, and colors. Click 'Auto-Expand' above or write your own detailed prompt here."></textarea>
+            <span style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
+              Tip: RD Flow 64 was trained on 120–200 word prose describing the subject from top-to-bottom. Short prompts without details produce poor results.
+            </span>
+          </div>
         </div>
 
         <div id="gen-fx-fields" style="display: none;">
@@ -867,6 +877,29 @@
       document.getElementById('inspect-modal').classList.remove('active');
     }
 
+    // Auto Expand Prompt for RD Flow
+    async function autoExpandPrompt() {
+      const prompt = document.getElementById('gen-prompt').value.trim();
+      if (!prompt) {
+        alert('Please enter a prompt / description first.');
+        return;
+      }
+      const capBox = document.getElementById('gen-caption');
+      capBox.value = 'Expanding into 120-160 word RD Flow caption...';
+      try {
+        const res = await fetch('/api/expand-prompt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt })
+        });
+        const data = await res.json();
+        capBox.value = data.caption || '';
+      } catch (err) {
+        capBox.value = '';
+        alert('Failed to expand: ' + err.message);
+      }
+    }
+
     // Generate
     async function handleGenerate() {
       const kind = document.getElementById('gen-kind').value;
@@ -876,6 +909,7 @@
       const payload = { kind };
       if (kind === 'still') {
         payload.prompt = document.getElementById('gen-prompt').value;
+        payload.caption = document.getElementById('gen-caption').value.trim();
         payload.size = parseInt(document.getElementById('gen-size').value, 10);
         payload.anchor = document.getElementById('gen-anchor').value;
         payload.seed = parseInt(document.getElementById('gen-seed').value, 10);

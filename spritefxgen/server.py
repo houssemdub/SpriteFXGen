@@ -48,6 +48,7 @@ class ExportRequest(BaseModel):
 class GenerateRequest(BaseModel):
     kind: str = "still"
     prompt: str = ""
+    caption: str = ""
     fx_id: str = ""
     size: int = 32
     anchor: str = "feet"
@@ -55,6 +56,10 @@ class GenerateRequest(BaseModel):
     n: int = 4
     provider: str | None = None
     outline: bool = False
+
+
+class ExpandRequest(BaseModel):
+    prompt: str
 
 
 @app.get("/")
@@ -117,6 +122,19 @@ def update_settings(cfg: dict[str, Any]) -> dict[str, Any]:
     return {"status": "ok", "settings": cfg}
 
 
+@app.post("/api/expand-prompt")
+def expand_prompt_endpoint(req: ExpandRequest) -> dict[str, str]:
+    ws = _ws()
+    cfg = ws.load()
+    cap = pipeline.expand_caption(
+        prompt=req.prompt,
+        palette=ws.colors(),
+        ollama_endpoint=cfg.get("ollama", {}).get("endpoint", "http://127.0.0.1:11434"),
+        ollama_model=cfg.get("ollama", {}).get("model", "qwen3-vl:8b"),
+    )
+    return {"caption": cap}
+
+
 @app.post("/api/assets/generate")
 def generate_asset_endpoint(req: GenerateRequest) -> dict[str, Any]:
     ws = _ws()
@@ -126,6 +144,7 @@ def generate_asset_endpoint(req: GenerateRequest) -> dict[str, Any]:
         asset = pipeline.run_add_still(
             ws=ws,
             prompt=req.prompt,
+            caption=req.caption,
             size=req.size,
             anchor=req.anchor,
             seed=req.seed,
