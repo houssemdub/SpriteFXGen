@@ -253,3 +253,17 @@ def export(
         f"  credits: {res['credits_path']}\n"
         f"  assets exported: {res['assets_exported']}"
     )
+
+
+@app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", "--host", help="Host interface to bind to."),
+    port: int = typer.Option(8710, "--port", help="Port to listen on."),
+) -> None:
+    """Run the local web dashboard and REST API."""
+    import uvicorn
+
+    from .server import app as fastapi_app
+
+    typer.echo(f"starting SpriteFXGen dashboard on http://{host}:{port}")
+    uvicorn.run(fastapi_app, host=host, port=port)

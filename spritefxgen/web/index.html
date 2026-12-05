@@ -1,0 +1,1153 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpriteFXGen — Local Sprite Pipeline</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #181c27;
+      --surface-border: #262c3d;
+      --surface-hover: #212738;
+      --text: #e6edf3;
+      --text-muted: #8b949e;
+      --primary: #4f80ff;
+      --primary-hover: #3b6ae8;
+      --accent: #10b981;
+      --accent-hover: #059669;
+      --danger: #ef4444;
+      --danger-hover: #dc2626;
+      --warning: #f59e0b;
+      --info: #0ea5e9;
+      --radius: 8px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    }
+
+    [data-theme="light"] {
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --surface-border: #d0d7de;
+      --surface-hover: #f3f4f6;
+      --text: #1f2328;
+      --text-muted: #656d76;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --accent: #16a34a;
+      --accent-hover: #15803d;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --warning: #d97706;
+      --info: #0284c7;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--surface-border);
+      padding: 0 24px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.2px;
+    }
+
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 900;
+      font-size: 14px;
+    }
+
+    .nav-tabs {
+      display: flex;
+      gap: 4px;
+      background: var(--bg);
+      padding: 4px;
+      border-radius: var(--radius);
+      border: 1px solid var(--surface-border);
+    }
+
+    .nav-tab {
+      padding: 6px 14px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .nav-tab:hover {
+      color: var(--text);
+    }
+
+    .nav-tab.active {
+      background: var(--surface);
+      color: var(--primary);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .status-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 12px;
+      background: rgba(16, 185, 129, 0.15);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      background: currentColor;
+      border-radius: 50%;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: var(--radius);
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-decoration: none;
+    }
+
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-accent { background: var(--accent); color: #fff; }
+    .btn-accent:hover { background: var(--accent-hover); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover { background: var(--danger-hover); }
+    .btn-outline {
+      background: transparent;
+      border-color: var(--surface-border);
+      color: var(--text);
+    }
+    .btn-outline:hover { background: var(--surface-hover); }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+
+    main {
+      flex: 1;
+      padding: 24px;
+      max-width: 1400px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+
+    /* Filter Bar */
+    .filter-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .filter-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    select, input[type="text"], input[type="number"], textarea {
+      background: var(--surface);
+      border: 1px solid var(--surface-border);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: var(--radius);
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+    }
+    select:focus, input:focus, textarea:focus {
+      border-color: var(--primary);
+    }
+
+    /* Card Grid */
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--surface-border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: var(--primary);
+    }
+
+    .card-preview {
+      background: #000;
+      background-image: 
+        linear-gradient(45deg, #181818 25%, transparent 25%), 
+        linear-gradient(-45deg, #181818 25%, transparent 25%), 
+        linear-gradient(45deg, transparent 75%, #181818 75%), 
+        linear-gradient(-45deg, transparent 75%, #181818 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+      height: 180px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .card-preview img {
+      max-height: 140px;
+      max-width: 140px;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .badge-draft { background: rgba(139, 148, 158, 0.2); color: var(--text-muted); }
+    .badge-generating { background: rgba(14, 165, 233, 0.2); color: var(--info); }
+    .badge-normalizing { background: rgba(245, 158, 11, 0.2); color: var(--warning); }
+    .badge-review { background: rgba(245, 158, 11, 0.2); color: var(--warning); }
+    .badge-approved { background: rgba(16, 185, 129, 0.2); color: var(--accent); }
+    .badge-exported { background: rgba(79, 128, 255, 0.2); color: var(--primary); }
+    .badge-rejected { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+
+    .card-body {
+      padding: 14px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-weight: 700;
+      font-size: 14px;
+      word-break: break-word;
+    }
+
+    .card-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      gap: 8px;
+      font-family: var(--mono);
+    }
+
+    .card-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid var(--surface-border);
+    }
+
+    /* Modal / Viewer */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.7);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 200;
+      padding: 20px;
+    }
+    .modal-overlay.active { display: flex; }
+
+    .modal-box {
+      background: var(--surface);
+      border: 1px solid var(--surface-border);
+      border-radius: var(--radius);
+      width: 100%;
+      max-width: 840px;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }
+
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--surface-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .modal-body {
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .viewer-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .viewer-pane {
+      background: var(--bg);
+      border: 1px solid var(--surface-border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .viewer-canvas-box {
+      background: #000;
+      background-image: 
+        linear-gradient(45deg, #181818 25%, transparent 25%), 
+        linear-gradient(-45deg, #181818 25%, transparent 25%), 
+        linear-gradient(45deg, transparent 75%, #181818 75%), 
+        linear-gradient(-45deg, transparent 75%, #181818 75%);
+      background-size: 16px 16px;
+      padding: 20px;
+      border-radius: 4px;
+      min-height: 180px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+    }
+
+    .viewer-canvas-box img {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    /* Forms */
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .form-group label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--surface-border);
+      border-radius: var(--radius);
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    .panel-title {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .palette-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .palette-swatch {
+      width: 28px;
+      height: 28px;
+      border-radius: 4px;
+      border: 1px solid rgba(0,0,0,0.2);
+    }
+
+    .issue-item {
+      padding: 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      background: var(--bg);
+      border-left: 3px solid var(--warning);
+      margin-bottom: 6px;
+    }
+    .issue-item.blocker { border-color: var(--danger); }
+    .issue-item.info { border-color: var(--info); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">S</div>
+      <span>SpriteFXGen</span>
+    </div>
+
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-tab="library">Library</button>
+      <button class="nav-tab" data-tab="generate">Generate</button>
+      <button class="nav-tab" data-tab="review">Review</button>
+      <button class="nav-tab" data-tab="atlases">Atlases</button>
+      <button class="nav-tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <div class="header-actions">
+      <div class="status-pill" id="conn-status">
+        <div class="status-dot"></div>
+        <span>Live</span>
+      </div>
+      <button class="btn btn-outline btn-sm" id="theme-toggle">Theme</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- TAB 1: LIBRARY -->
+    <section id="tab-library" class="tab-content active">
+      <div class="filter-bar">
+        <div class="filter-group">
+          <select id="filter-kind">
+            <option value="">All Kinds</option>
+            <option value="still">Stills</option>
+            <option value="fx">Effects (FX)</option>
+            <option value="anim">Animations</option>
+            <option value="tile">Tiles</option>
+          </select>
+          <select id="filter-status">
+            <option value="">All Statuses</option>
+            <option value="draft">Draft</option>
+            <option value="generating">Generating</option>
+            <option value="normalizing">Normalizing</option>
+            <option value="review">Review</option>
+            <option value="approved">Approved</option>
+            <option value="exported">Exported</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        </div>
+        <div>
+          <button class="btn btn-primary btn-sm" onclick="showTab('generate')">+ New Sprite / FX</button>
+        </div>
+      </div>
+      <div class="card-grid" id="asset-grid">
+        <!-- Cards loaded dynamically -->
+      </div>
+    </section>
+
+    <!-- TAB 2: GENERATE -->
+    <section id="tab-generate" class="tab-content">
+      <div class="panel" style="max-width: 680px; margin: 0 auto;">
+        <h2 class="panel-title">Generate Sprite or Visual Effect</h2>
+        <div class="form-group">
+          <label>Generation Kind</label>
+          <select id="gen-kind" onchange="toggleGenKind()">
+            <option value="still">Still Sprite (RD Flow / Fake)</option>
+            <option value="fx">Procedural Effect (PixelFX)</option>
+          </select>
+        </div>
+
+        <div id="gen-still-fields">
+          <div class="form-group">
+            <label>Prompt / Description</label>
+            <input type="text" id="gen-prompt" placeholder="e.g. golden magic chalice with glowing liquid">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Target Size</label>
+              <select id="gen-size">
+                <option value="16">16x16</option>
+                <option value="24">24x24</option>
+                <option value="32" selected>32x32</option>
+                <option value="48">48x48</option>
+                <option value="64">64x64</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Framing Anchor</label>
+              <select id="gen-anchor">
+                <option value="feet" selected>Feet (bottom center)</option>
+                <option value="center">Center</option>
+                <option value="top">Top</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Seed</label>
+              <input type="number" id="gen-seed" value="7">
+            </div>
+            <div class="form-group">
+              <label>Variants (n)</label>
+              <input type="number" id="gen-n" value="4" min="1" max="8">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Provider</label>
+            <select id="gen-provider">
+              <option value="fake">Fake (Deterministic synthetic placeholder)</option>
+              <option value="rdflow">RD Flow 64 (Local Diffusion)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="gen-fx-fields" style="display: none;">
+          <div class="form-group">
+            <label>Effect ID (category/name)</label>
+            <input type="text" id="gen-fx-id" placeholder="e.g. ice/frost-nova or fire/torch">
+          </div>
+          <div class="form-group">
+            <label>Seed</label>
+            <input type="number" id="gen-fx-seed" value="0">
+          </div>
+        </div>
+
+        <div style="margin-top: 20px;">
+          <button class="btn btn-primary" id="btn-generate" onclick="handleGenerate()">Start Generation</button>
+          <span id="gen-status-text" style="margin-left: 12px; color: var(--text-muted); font-size: 13px;"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: REVIEW -->
+    <section id="tab-review" class="tab-content">
+      <div class="panel">
+        <h2 class="panel-title">Asset Review & Visual Triage</h2>
+        <div class="form-group" style="max-width: 320px;">
+          <label>Select Asset to Inspect</label>
+          <select id="review-select" onchange="loadReviewAsset()">
+            <!-- Populated via JS -->
+          </select>
+        </div>
+
+        <div id="review-content" style="display: none; margin-top: 20px;">
+          <div class="viewer-split">
+            <div class="viewer-pane">
+              <h4 style="color: var(--text-muted);">1x Actual Pixel Size</h4>
+              <div class="viewer-canvas-box">
+                <img id="review-img-1x" src="" alt="1x">
+              </div>
+            </div>
+            <div class="viewer-pane">
+              <h4 style="color: var(--text-muted);">3x Scaled Nearest-Neighbor</h4>
+              <div class="viewer-canvas-box">
+                <img id="review-img-3x" src="" alt="3x" style="width: auto; height: auto;">
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top: 20px; display: flex; gap: 10px; align-items: center;">
+            <button class="btn btn-outline" onclick="runVLMReview()">Run VLM Triage</button>
+            <button class="btn btn-accent" onclick="approveCurrentAsset()">Approve (Human Gate)</button>
+            <button class="btn btn-danger" onclick="rejectCurrentAsset()">Reject</button>
+          </div>
+
+          <div style="margin-top: 20px;">
+            <h3 style="font-size: 15px; margin-bottom: 10px;">Review History & Rubric Reports</h3>
+            <div id="review-reports">
+              <!-- Reports list -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: ATLASES -->
+    <section id="tab-atlases" class="tab-content">
+      <div class="panel">
+        <h2 class="panel-title">Texture Atlases & Game Export</h2>
+        <div class="form-row" style="max-width: 600px; align-items: flex-end;">
+          <div class="form-group">
+            <label>Atlas Name</label>
+            <input type="text" id="atlas-name" value="game">
+          </div>
+          <div class="form-group">
+            <label>Padding (px)</label>
+            <input type="number" id="atlas-padding" value="2" min="0" max="16">
+          </div>
+          <div class="form-group" style="flex-direction: row; align-items: center; gap: 8px; height: 36px;">
+            <input type="checkbox" id="atlas-extrude" checked>
+            <label for="atlas-extrude" style="margin: 0; cursor: pointer;">Extrude 1px border</label>
+          </div>
+          <div class="form-group">
+            <button class="btn btn-primary" onclick="exportAtlas()">Export Atlas</button>
+          </div>
+        </div>
+        <div id="atlas-export-status" style="margin-top: 10px; color: var(--accent); font-size: 13px;"></div>
+      </div>
+
+      <div class="panel">
+        <h3 class="panel-title">Exported Atlases</h3>
+        <div id="atlases-list">
+          <!-- Atlas items -->
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SETTINGS -->
+    <section id="tab-settings" class="tab-content">
+      <div class="panel" style="max-width: 720px; margin: 0 auto;">
+        <h2 class="panel-title">Project Settings (project.json)</h2>
+        <div class="form-group">
+          <label>Project Name</label>
+          <input type="text" id="cfg-name">
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Default Size (px)</label>
+            <input type="number" id="cfg-size">
+          </div>
+          <div class="form-group">
+            <label>Default Anchor</label>
+            <select id="cfg-anchor">
+              <option value="feet">Feet</option>
+              <option value="center">Center</option>
+              <option value="top">Top</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Default Provider</label>
+            <select id="cfg-provider">
+              <option value="fake">fake</option>
+              <option value="rdflow">rdflow</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>FPS</label>
+            <input type="number" id="cfg-fps">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Ollama Endpoint</label>
+          <input type="text" id="cfg-ollama-ep">
+        </div>
+        <div class="form-group">
+          <label>Ollama Model</label>
+          <input type="text" id="cfg-ollama-model">
+        </div>
+
+        <div class="form-group">
+          <label>Master Palette Swatches</label>
+          <div class="palette-grid" id="cfg-palette-swatches"></div>
+        </div>
+
+        <div style="margin-top: 20px;">
+          <button class="btn btn-primary" onclick="saveSettings()">Save Settings</button>
+          <span id="settings-status" style="margin-left: 12px; color: var(--accent); font-size: 13px;"></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal for Inspection -->
+  <div class="modal-overlay" id="inspect-modal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">Asset Inspector</h3>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+      </div>
+      <div class="modal-body" id="modal-body">
+        <!-- Injected dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let assets = [];
+    let currentAsset = null;
+    let configData = null;
+
+    // Theme Toggle
+    const themeBtn = document.getElementById('theme-toggle');
+    const storedTheme = localStorage.getItem('theme') || 'dark';
+    document.documentElement.setAttribute('data-theme', storedTheme);
+
+    themeBtn.addEventListener('click', () => {
+      const current = document.documentElement.getAttribute('data-theme');
+      const next = current === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('theme', next);
+    });
+
+    // Navigation Tabs
+    const tabs = document.querySelectorAll('.nav-tab');
+    tabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        showTab(tab.getAttribute('data-tab'));
+      });
+    });
+
+    function showTab(name) {
+      tabs.forEach(t => t.classList.toggle('active', t.getAttribute('data-tab') === name));
+      document.querySelectorAll('.tab-content').forEach(c => {
+        c.classList.toggle('active', c.id === 'tab-' + name);
+      });
+      if (name === 'library') loadAssets();
+      if (name === 'review') populateReviewSelect();
+      if (name === 'atlases') loadAtlases();
+      if (name === 'settings') loadSettings();
+    }
+
+    // Toggle Gen Kind
+    function toggleGenKind() {
+      const kind = document.getElementById('gen-kind').value;
+      document.getElementById('gen-still-fields').style.display = kind === 'still' ? 'block' : 'none';
+      document.getElementById('gen-fx-fields').style.display = kind === 'fx' ? 'block' : 'none';
+    }
+
+    // Load Assets
+    async function loadAssets() {
+      const kind = document.getElementById('filter-kind').value;
+      const status = document.getElementById('filter-status').value;
+      let url = '/api/assets';
+      const params = new URLSearchParams();
+      if (kind) params.append('kind', kind);
+      if (status) params.append('status', status);
+      if (params.toString()) url += '?' + params.toString();
+
+      try {
+        const res = await fetch(url);
+        assets = await res.json();
+        renderAssets();
+      } catch (err) {
+        console.error('failed to load assets', err);
+      }
+    }
+
+    document.getElementById('filter-kind').addEventListener('change', loadAssets);
+    document.getElementById('filter-status').addEventListener('change', loadAssets);
+
+    function renderAssets() {
+      const grid = document.getElementById('asset-grid');
+      grid.innerHTML = '';
+      if (!assets.length) {
+        grid.innerHTML = '<div style="color: var(--text-muted); grid-column: 1/-1; text-align: center; padding: 40px;">No assets found</div>';
+        return;
+      }
+
+      assets.forEach(a => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const imgUrl = `/assets/${a.id}/preview.gif?t=${Date.now()}`;
+        card.innerHTML = `
+          <div class="card-preview">
+            <img src="${imgUrl}" alt="${a.name}" onerror="this.src='/assets/${a.id}/contact_1x.png'">
+          </div>
+          <div class="card-body">
+            <div class="card-header">
+              <span class="card-title">${a.id}</span>
+              <span class="badge badge-${a.status}">${a.status}</span>
+            </div>
+            <div class="card-meta">
+              <span>${a.kind}</span> &bull;
+              <span>${a.w}x${a.h}</span> &bull;
+              <span>${a.provider}</span>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-outline btn-sm" onclick="inspectAsset('${a.id}')">Inspect</button>
+              ${a.status !== 'approved' && a.status !== 'exported' ? `<button class="btn btn-accent btn-sm" onclick="quickApprove('${a.id}')">Approve</button>` : ''}
+              ${a.status !== 'rejected' ? `<button class="btn btn-danger btn-sm" onclick="quickReject('${a.id}')">Reject</button>` : ''}
+            </div>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    // Inspect Modal
+    function inspectAsset(id) {
+      const asset = assets.find(a => a.id === id);
+      if (!asset) return;
+      document.getElementById('modal-title').textContent = `Inspect: ${asset.id} [${asset.status}]`;
+      const body = document.getElementById('modal-body');
+      body.innerHTML = `
+        <div class="viewer-split">
+          <div class="viewer-pane">
+            <h4>Contact Sheet (1x)</h4>
+            <div class="viewer-canvas-box">
+              <img src="/assets/${asset.id}/contact_1x.png" style="max-width: 100%;">
+            </div>
+          </div>
+          <div class="viewer-pane">
+            <h4>Animated Preview (GIF)</h4>
+            <div class="viewer-canvas-box">
+              <img src="/assets/${asset.id}/preview.gif">
+            </div>
+          </div>
+        </div>
+        <div class="panel" style="margin: 0;">
+          <h4>Asset Metadata</h4>
+          <pre style="background: var(--bg); padding: 10px; border-radius: 4px; font-size: 12px; overflow-x: auto;">${JSON.stringify(asset.meta, null, 2)}</pre>
+        </div>
+      `;
+      document.getElementById('inspect-modal').classList.add('active');
+    }
+
+    function closeModal() {
+      document.getElementById('inspect-modal').classList.remove('active');
+    }
+
+    // Generate
+    async function handleGenerate() {
+      const kind = document.getElementById('gen-kind').value;
+      const statusText = document.getElementById('gen-status-text');
+      statusText.textContent = 'Generating...';
+
+      const payload = { kind };
+      if (kind === 'still') {
+        payload.prompt = document.getElementById('gen-prompt').value;
+        payload.size = parseInt(document.getElementById('gen-size').value, 10);
+        payload.anchor = document.getElementById('gen-anchor').value;
+        payload.seed = parseInt(document.getElementById('gen-seed').value, 10);
+        payload.n = parseInt(document.getElementById('gen-n').value, 10);
+        payload.provider = document.getElementById('gen-provider').value;
+      } else {
+        payload.fx_id = document.getElementById('gen-fx-id').value;
+        payload.seed = parseInt(document.getElementById('gen-fx-seed').value, 10);
+      }
+
+      try {
+        const res = await fetch('/api/assets/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          statusText.textContent = 'Failed: ' + (err.detail || 'error');
+          return;
+        }
+        statusText.textContent = 'Done!';
+        showTab('library');
+      } catch (err) {
+        statusText.textContent = 'Network error: ' + err.message;
+      }
+    }
+
+    // Review Tab
+    function populateReviewSelect() {
+      const sel = document.getElementById('review-select');
+      sel.innerHTML = '<option value="">Select an asset...</option>';
+      assets.forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = a.id;
+        opt.textContent = `${a.id} (${a.status})`;
+        sel.appendChild(opt);
+      });
+      if (assets.length && !currentAsset) {
+        sel.value = assets[0].id;
+        loadReviewAsset();
+      }
+    }
+
+    async function loadReviewAsset() {
+      const id = document.getElementById('review-select').value;
+      if (!id) {
+        document.getElementById('review-content').style.display = 'none';
+        return;
+      }
+      currentAsset = assets.find(a => a.id === id);
+      document.getElementById('review-content').style.display = 'block';
+      document.getElementById('review-img-1x').src = `/assets/${id}/contact_1x.png?t=${Date.now()}`;
+      document.getElementById('review-img-3x').src = `/assets/${id}/contact_3x.png?t=${Date.now()}`;
+      loadReviewReports(id);
+    }
+
+    async function loadReviewReports(id) {
+      const cont = document.getElementById('review-reports');
+      cont.innerHTML = '<p style="color: var(--text-muted);">Loading reviews...</p>';
+      try {
+        const res = await fetch(`/api/assets/${id}/reviews`);
+        const revs = await res.json();
+        if (!revs.length) {
+          cont.innerHTML = '<p style="color: var(--text-muted);">No reviews yet. Run VLM triage or approve manually.</p>';
+          return;
+        }
+        cont.innerHTML = revs.map(r => `
+          <div style="background: var(--bg); border: 1px solid var(--surface-border); border-radius: 6px; padding: 12px; margin-bottom: 10px;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+              <strong>Reviewer: ${r.reviewer.toUpperCase()}</strong>
+              <span class="badge badge-${r.verdict === 'pass' ? 'approved' : 'rejected'}">${r.verdict}</span>
+            </div>
+            <div>
+              ${r.issues.map(iss => `<div class="issue-item ${iss.severity}">[${iss.severity}] ${iss.what} (${iss.where})</div>`).join('') || '<div style="color: var(--accent);">No issues detected.</div>'}
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        cont.innerHTML = '<p style="color: var(--danger);">Failed to load reviews</p>';
+      }
+    }
+
+    async function runVLMReview() {
+      if (!currentAsset) return;
+      try {
+        const res = await fetch(`/api/assets/${currentAsset.id}/review?vlm=true`, { method: 'POST' });
+        await res.json();
+        loadReviewReports(currentAsset.id);
+      } catch (err) {
+        alert('VLM triage failed: ' + err.message);
+      }
+    }
+
+    async function approveCurrentAsset() {
+      if (!currentAsset) return;
+      await quickApprove(currentAsset.id);
+      loadReviewReports(currentAsset.id);
+    }
+
+    async function rejectCurrentAsset() {
+      if (!currentAsset) return;
+      await quickReject(currentAsset.id);
+      loadReviewReports(currentAsset.id);
+    }
+
+    async function quickApprove(id) {
+      try {
+        const res = await fetch(`/api/assets/${id}/approve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ note: 'Approved via Dashboard' })
+        });
+        if (res.ok) await loadAssets();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    async function quickReject(id) {
+      try {
+        const res = await fetch(`/api/assets/${id}/reject`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'Rejected via Dashboard' })
+        });
+        if (res.ok) await loadAssets();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Atlases
+    async function loadAtlases() {
+      const list = document.getElementById('atlases-list');
+      list.innerHTML = '<p style="color: var(--text-muted);">Loading atlases...</p>';
+      try {
+        const res = await fetch('/api/atlases');
+        const atlases = await res.json();
+        if (!atlases.length) {
+          list.innerHTML = '<p style="color: var(--text-muted);">No atlases exported yet. Click "Export Atlas" above.</p>';
+          return;
+        }
+        list.innerHTML = atlases.map(a => `
+          <div style="background: var(--bg); border: 1px solid var(--surface-border); border-radius: 6px; padding: 14px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <strong>${a.name}</strong>
+              <div style="font-size: 12px; color: var(--text-muted); font-family: var(--mono); margin-top: 4px;">
+                ${a.png_path} &bull; ${a.json_path}
+              </div>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <a href="/atlases/${a.name}.png" target="_blank" class="btn btn-outline btn-sm">PNG</a>
+              <a href="/atlases/${a.name}.json" target="_blank" class="btn btn-outline btn-sm">JSON</a>
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        list.innerHTML = '<p style="color: var(--danger);">Failed to load atlases</p>';
+      }
+    }
+
+    async function exportAtlas() {
+      const name = document.getElementById('atlas-name').value || 'game';
+      const padding = parseInt(document.getElementById('atlas-padding').value, 10);
+      const extrude = document.getElementById('atlas-extrude').checked;
+      const status = document.getElementById('atlas-export-status');
+      status.textContent = 'Exporting...';
+
+      try {
+        const res = await fetch('/api/export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ atlas: name, padding, extrude })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          status.textContent = 'Failed: ' + (data.detail || 'error');
+          return;
+        }
+        status.textContent = `Exported ${data.atlas} (${data.width}x${data.height}, ${data.frames_count} frames)`;
+        loadAtlases();
+      } catch (err) {
+        status.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    // Settings
+    async function loadSettings() {
+      try {
+        const res = await fetch('/api/settings');
+        configData = await res.json();
+        document.getElementById('cfg-name').value = configData.name || '';
+        document.getElementById('cfg-size').value = configData.size || 32;
+        document.getElementById('cfg-anchor').value = configData.anchor || 'feet';
+        document.getElementById('cfg-provider').value = configData.provider || 'fake';
+        document.getElementById('cfg-fps').value = configData.fps || 12;
+        document.getElementById('cfg-ollama-ep').value = configData.ollama?.endpoint || '';
+        document.getElementById('cfg-ollama-model').value = configData.ollama?.model || '';
+
+        const swatches = document.getElementById('cfg-palette-swatches');
+        swatches.innerHTML = '';
+        (configData.palette?.colors || []).forEach(c => {
+          const sw = document.createElement('div');
+          sw.className = 'palette-swatch';
+          sw.style.backgroundColor = c;
+          sw.title = c;
+          swatches.appendChild(sw);
+        });
+      } catch (err) {
+        console.error('failed to load settings', err);
+      }
+    }
+
+    async function saveSettings() {
+      const status = document.getElementById('settings-status');
+      status.textContent = 'Saving...';
+      const updated = {
+        ...configData,
+        name: document.getElementById('cfg-name').value,
+        size: parseInt(document.getElementById('cfg-size').value, 10),
+        anchor: document.getElementById('cfg-anchor').value,
+        provider: document.getElementById('cfg-provider').value,
+        fps: parseInt(document.getElementById('cfg-fps').value, 10),
+        ollama: {
+          endpoint: document.getElementById('cfg-ollama-ep').value,
+          model: document.getElementById('cfg-ollama-model').value
+        }
+      };
+
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updated)
+        });
+        if (res.ok) {
+          status.textContent = 'Settings saved to project.json';
+          setTimeout(() => { status.textContent = ''; }, 3000);
+        } else {
+          status.textContent = 'Save failed';
+        }
+      } catch (err) {
+        status.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    // SSE EventSource for live progress
+    function setupSSE() {
+      const pill = document.getElementById('conn-status');
+      const es = new EventSource('/api/events');
+      es.onopen = () => {
+        pill.style.color = 'var(--accent)';
+        pill.querySelector('span').textContent = 'Live';
+      };
+      es.onerror = () => {
+        pill.style.color = 'var(--danger)';
+        pill.querySelector('span').textContent = 'Disconnected';
+      };
+      es.onmessage = (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.type === 'asset' || data.type === 'job') {
+            loadAssets();
+          }
+        } catch (_) {}
+      };
+    }
+
+    // Init
+    loadAssets();
+    setupSSE();
+  </script>
+</body>
+</html>

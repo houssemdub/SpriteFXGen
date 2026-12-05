@@ -2,20 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import config, db, pipeline
 
 app = FastAPI(title="SpriteFXGen API", version="0.1.0")
+HTML_PATH = Path(__file__).parent / "web" / "index.html"
+
+_listeners: list[asyncio.Queue[dict[str, Any]]] = []
 
 
 def _ws() -> config.Workspace:
     return config.find_workspace()
+
+
+def broadcast_event(event: dict[str, Any]) -> None:
+    for q in list(_listeners):
+        try:
+            q.put_nowait(event)
+        except Exception:
+            pass
 
 
 class ApproveRequest(BaseModel):
@@ -32,9 +45,107 @@ class ExportRequest(BaseModel):
     extrude: bool = False
 
 
+class GenerateRequest(BaseModel):
+    kind: str = "still"
+    prompt: str = ""
+    fx_id: str = ""
+    size: int = 32
+    anchor: str = "feet"
+    seed: int = 7
+    n: int = 4
+    provider: str | None = None
+    outline: bool = False
+
+
+@app.get("/")
+@app.get("/index.html")
+def get_dashboard() -> FileResponse:
+    if not HTML_PATH.is_file():
+        raise HTTPException(status_code=404, detail="web/index.html not found")
+    return FileResponse(HTML_PATH)
+
+
 @app.get("/api/health")
 def get_health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/events")
+async def events_stream():
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    _listeners.append(queue)
+
+    async def event_generator():
+        try:
+            yield f"data: {json.dumps({'type': 'connected'})}\n\n"
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            if queue in _listeners:
+                _listeners.remove(queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/settings")
+def get_settings() -> dict[str, Any]:
+    ws = _ws()
+    return ws.load()
+
+
+@app.post("/api/settings")
+def update_settings(cfg: dict[str, Any]) -> dict[str, Any]:
+    ws = _ws()
+    ws.save(cfg)
+    pal = cfg.get("palette")
+    if pal and isinstance(pal, dict) and "colors" in pal:
+        conn = db.init_db(ws.db_path)
+        db.upsert_palette(conn, pal.get("id", "master"), pal.get("id", "master"), pal["colors"])
+        conn.close()
+    return {"status": "ok", "settings": cfg}
+
+
+@app.post("/api/assets/generate")
+def generate_asset_endpoint(req: GenerateRequest) -> dict[str, Any]:
+    ws = _ws()
+    if req.kind == "still":
+        if not req.prompt:
+            raise HTTPException(status_code=400, detail="prompt required for still generation")
+        asset = pipeline.run_add_still(
+            ws=ws,
+            prompt=req.prompt,
+            size=req.size,
+            anchor=req.anchor,
+            seed=req.seed,
+            n=req.n,
+            provider_name=req.provider,
+            outline=req.outline,
+        )
+        broadcast_event({"type": "asset", "asset_id": asset.id, "status": asset.status})
+        return {"status": "ok", "asset_id": asset.id, "asset_status": asset.status}
+    elif req.kind == "fx":
+        if not req.fx_id:
+            raise HTTPException(status_code=400, detail="fx_id required for fx generation")
+        from .providers.pixelfx import PixelFX
+
+        pfx = PixelFX(ws)
+        asset = pfx.ingest(req.fx_id, seed=req.seed)
+        broadcast_event({"type": "asset", "asset_id": asset.id, "status": asset.status})
+        return {"status": "ok", "asset_id": asset.id, "asset_status": asset.status}
+    else:
+        raise HTTPException(status_code=400, detail=f"unsupported generation kind: {req.kind}")
 
 
 @app.get("/api/assets")
@@ -101,6 +212,7 @@ def approve_asset(asset_id: str, req: ApproveRequest = ApproveRequest()) -> dict
     ws = _ws()
     try:
         asset = pipeline.approve_asset(ws, asset_id, note=req.note)
+        broadcast_event({"type": "asset", "asset_id": asset.id, "status": asset.status})
         return {"status": "approved", "asset_id": asset.id}
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -111,6 +223,7 @@ def reject_asset(asset_id: str, req: RejectRequest = RejectRequest()) -> dict[st
     ws = _ws()
     try:
         asset = pipeline.reject_asset(ws, asset_id, reason=req.reason)
+        broadcast_event({"type": "asset", "asset_id": asset.id, "status": asset.status})
         return {"status": "rejected", "asset_id": asset.id}
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

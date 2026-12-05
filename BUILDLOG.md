@@ -6,7 +6,7 @@
 - [x] **M2 FX:** `sfxg fx render ice/frost-nova` with the master palette → sheet + Aseprite-style JSON ingested; `sfxg fx check` passes; `meta.pixelfx.act` timing preserved in asset metadata.
 - [x] **M3 Review:** Contact sheets (1×/3×) + GIF auto-built for every asset; `sfxg review <id>` (VLM triage optional) and `sfxg approve <id>` work via CLI and API; human approval is the final gate.
 - [x] **M4 Export:** `sfxg export --atlas game --padding 2 --extrude` → one atlas PNG + Aseprite json-hash JSON that loads in Phaser/Godot; `CREDITS.md` correct (pixelfx MIT, LPC/CC0 rows, no weights, no pixelfx gallery fonts).
-- [ ] **M5 Dashboard:** `sfxg serve` → `127.0.0.1:8710`: single inline HTML file, tabs Library/Generate/Review/Atlases/Settings, card grid + status badges, dark/light toggle, SSE job progress, 1×/3× viewer with approve/reject, Settings persisted to `project.json`.
+- [x] **M5 Dashboard:** `sfxg serve` → `127.0.0.1:8710`: single inline HTML file, tabs Library/Generate/Review/Atlases/Settings, card grid + status badges, dark/light toggle, SSE job progress, 1×/3× viewer with approve/reject, Settings persisted to `project.json`.
 - [ ] **M6 Imports:** `sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"` → sliced, normalized, credited assets.
 - [ ] **M7 Polish:** Batch queue, Pixelorama round-trip (`--headless` export re-import), README quickstart that reproduces M1 from scratch, complete `sfxg --help`.
 
@@ -107,3 +107,29 @@
 5. Implement `sfxg serve [--host 127.0.0.1] [--port 8710]` CLI command and FastAPI static/mount endpoints.
 6. Write `tests/acceptance/test_m5.py` verifying dashboard serving, HTML inline purity, SSE endpoint, and settings persistence.
 7. Verify acceptance gate and ruff checks.
+
+### Acceptance Gate Result
+- `pytest tests/acceptance/test_m5.py`: passed (2 passed).
+- Verified `web/index.html` is a single file with zero CDN/external fonts/scripts.
+- Verified default dark theme, theme toggle, and 5 tabs: Library, Generate, Review, Atlases, Settings.
+- Verified `/api/settings` read and write persistence to `project.json` on disk.
+- Verified `/api/assets/generate` triggers generation and emits SSE updates.
+- Verified `/api/events` Server-Sent Events stream with heartbeat ping.
+- Verified `sfxg serve` CLI command.
+- `ruff check .` and `ruff format --check .`: Clean.
+- Tagged `m5`.
+
+---
+
+## M6 Imports
+### Plan
+1. Implement `providers/imports.py`:
+   - Grid slicing: slice sprite sheet by cell width/height (e.g. `--grid 16`).
+   - Normalization: k-centroid downscale (if scaling down) + palette snapping to master palette.
+   - Feet-anchor framing and optional outline.
+   - Contact sheets (1x/3x) and preview GIF generation.
+   - Metadata attribution recording: license (e.g. CC0, CC-BY-SA 3.0, GPL), author/credit, source file.
+2. Implement `sfxg import <file> --grid <N> [--license <LIC>] [--credit <AUTHOR>]` in `cli.py` and `pipeline.py`.
+3. Verify imported assets integrate seamlessly into Review, DB, and Atlas Export with CREDITS.md rows.
+4. Write `tests/acceptance/test_m6.py` verifying grid slicing, palette lock, metadata attribution rows, and export inclusion.
+5. Verify acceptance gate and ruff checks.
