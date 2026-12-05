@@ -4,7 +4,24 @@ Local-first sprite, procedural VFX, and texture atlas pipeline.
 Drives an organized game asset workflow: **spec → generate → normalize → review → approve → export**.
 Fully offline after setup; $0 runtime cost; zero paid APIs.
 
+> **Full Documentation:** See [DOCS.md](DOCS.md) for complete technical architecture, API schema, imaging algorithms, and game engine integration guides.
+
 ---
+
+## Milestone Progress
+
+All project milestones defined in `SPEC.md` are completed, tested, and tagged in git:
+
+| Milestone | Scope | Acceptance Gate | Status |
+|---|---|---|---|
+| **M0 Scaffold** | Project init, SQLite DB, doctor checks, environment validation | `test_m0.py` | Passed (`m0`) |
+| **M1 Stills** | Diffusion generation, `k-centroid` downscaling, palette lock, `regen` | `test_m1.py` | Passed (`m1`) |
+| **M2 FX** | PixelFX authoring, render, check gate, act timing | `test_m2.py` | Passed (`m2`) |
+| **M3 Review** | Contact sheets, preview GIFs, rubric/VLM triage, human approval gate | `test_m3.py` | Passed (`m3`) |
+| **M4 Export** | MaxRects packing, extrusion, Aseprite JSON-hash, `CREDITS.md` | `test_m4.py` | Passed (`m4`) |
+| **M5 Dashboard** | Single-file UI, 5 tabs, dark/light toggle, SSE progress, Settings API | `test_m5.py` | Passed (`m5`) |
+| **M6 Imports** | CC0/LPC sprite pack slicing, palette snapping, license attribution | `test_m6.py` | Passed (`m6`) |
+| **M7 Polish** | Batch queue, Pixelorama round-trip, CLI documentation, quickstart | `test_m7.py` | Passed (`m7`) |
 
 ## Key Features
 
@@ -107,6 +124,33 @@ sfxg serve
 | `sfxg batch <manifest.json> [--provider fake\|rdflow]` | Execute batch sprite generation with job logging. |
 | `sfxg edit <id> [--reimport PATH]` | Open sprite in Pixelorama or reimport and re-normalize edited PNG. |
 | `sfxg serve [--host 127.0.0.1] [--port 8710]` | Launch local web dashboard and REST API. |
+
+---
+
+## Game Engine Integration
+
+Exported atlases (`sfxg export --atlas game --extrude`) generate standard power-of-two PNG images and Aseprite JSON-hash manifests.
+
+### Godot 4+
+- Drop `atlases/game.png` and `atlases/game.json` into your Godot project.
+- Use `AnimatedSprite2D` with a `SpriteFrames` resource — animation tags (`ice-frost-nova`) and still frames (`a-red-health-potion`) are recognized automatically with frame durations and pivots.
+
+### Phaser 3
+```javascript
+preload() {
+  this.load.aseprite('game', 'atlases/game.png', 'atlases/game.json');
+}
+
+create() {
+  // Static sprite:
+  this.add.image(100, 100, 'game', 'a-red-health-potion');
+
+  // Animated effect:
+  this.anims.createFromAseprite('game', 'ice-frost-nova');
+  const fx = this.add.sprite(200, 200, 'game');
+  fx.play('ice-frost-nova');
+}
+```
 
 ---
 

@@ -41,7 +41,7 @@ project/      project.json palette.hex assets/ fx/ atlases/ CREDITS.md sfxg.db
 vendor/       rd-flow-64/  pixelfx/          (gitignored, cloned by setup)
 tests/        unit/ acceptance/test_m0..m7.py
 skills/       rdflow-captions/ pixelfx-authoring/ sprite-review/
-SPEC.md PROMPT.md BUILDLOG.md pyproject.toml
+SPEC.md PROMPT.md BUILDLOG.md DOCS.md README.md pyproject.toml
 ```
 
 ## Commands

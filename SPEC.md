@@ -91,10 +91,13 @@ sfxg init / doctor          # workspace + checks: node, torch+cuda, VRAM, vendor
 sfxg add "red health potion" --kind still --size 32 --seed 7
 sfxg fx new arcane/my-spell / sfxg fx render <id> / sfxg fx check <id>
 sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"
-sfxg review <id> / sfxg approve <id>
+sfxg review <id> / sfxg approve <id> / sfxg reject <id>
 sfxg export --atlas game --padding 2 --extrude
 sfxg regen <id> / sfxg serve
+sfxg batch manifest.json / sfxg edit <id> [--reimport path]
 ```
+
+> **Full Documentation:** See `DOCS.md` for comprehensive technical details, API endpoints, algorithms, and integration guides.
 
 ## Milestones (each must pass its acceptance test before the next)
 
