@@ -7,7 +7,7 @@
 - [x] **M3 Review:** Contact sheets (1×/3×) + GIF auto-built for every asset; `sfxg review <id>` (VLM triage optional) and `sfxg approve <id>` work via CLI and API; human approval is the final gate.
 - [x] **M4 Export:** `sfxg export --atlas game --padding 2 --extrude` → one atlas PNG + Aseprite json-hash JSON that loads in Phaser/Godot; `CREDITS.md` correct (pixelfx MIT, LPC/CC0 rows, no weights, no pixelfx gallery fonts).
 - [x] **M5 Dashboard:** `sfxg serve` → `127.0.0.1:8710`: single inline HTML file, tabs Library/Generate/Review/Atlases/Settings, card grid + status badges, dark/light toggle, SSE job progress, 1×/3× viewer with approve/reject, Settings persisted to `project.json`.
-- [ ] **M6 Imports:** `sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"` → sliced, normalized, credited assets.
+- [x] **M6 Imports:** `sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"` → sliced, normalized, credited assets.
 - [ ] **M7 Polish:** Batch queue, Pixelorama round-trip (`--headless` export re-import), README quickstart that reproduces M1 from scratch, complete `sfxg --help`.
 
 ---
@@ -133,3 +133,37 @@
 3. Verify imported assets integrate seamlessly into Review, DB, and Atlas Export with CREDITS.md rows.
 4. Write `tests/acceptance/test_m6.py` verifying grid slicing, palette lock, metadata attribution rows, and export inclusion.
 5. Verify acceptance gate and ruff checks.
+
+### Acceptance Gate Result
+- `pytest tests/acceptance/test_m6.py`: passed (1 passed in 1.81s).
+- Verified `sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"`:
+  - Slices sprite sheets into individual sprite assets skipping transparent tiles.
+  - Normalizes and palette-snaps every sprite to the workspace master palette.
+  - Generates contact sheets (1x/3x) and preview GIFs.
+  - Records attribution metadata in SQLite DB.
+  - Auto-generates attribution rows in `CREDITS.md` upon export.
+- `ruff check .` and `ruff format --check .`: Clean.
+- Tagged `m6`.
+
+---
+
+## M7 Polish
+### Plan
+1. Implement batch queue runner in `spritefxgen/queue.py`:
+   - Global GPU lock (ensuring only 1 GPU generation or VLM task runs at a time).
+   - Process multiple asset requests sequentially with logging to `jobs` SQLite table.
+   - CLI command `sfxg batch <manifest.json>`.
+2. Implement Pixelorama integration in `spritefxgen/pixelorama.py`:
+   - Discover Pixelorama binary on PATH or via `project.json` (`pixelorama` field).
+   - Export sprite to `.pxo` project or import from `.pxo` (`Pixelorama --headless --quit -- --spritesheet --json -o out.png in.pxo`).
+   - Round-trip command `sfxg edit <id>` and re-importing normalized sprites.
+3. Polish CLI documentation:
+   - Complete Typer help strings and command usage examples.
+   - Verified `sfxg --help` and subcommands.
+4. Comprehensive README.md:
+   - Architecture overview, offline-first principles, license guardrails, commands, and quickstart reproducing M1 from scratch.
+5. Acceptance gate `tests/acceptance/test_m7.py`:
+   - Verify batch queue execution with job logging.
+   - Verify Pixelorama headless roundtrip command handling / mock headless export.
+   - Verify CLI help completeness.
+6. Verify acceptance gate and ruff checks.

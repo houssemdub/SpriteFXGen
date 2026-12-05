@@ -230,6 +230,46 @@ def reject(
     typer.echo(f"rejected asset: {asset.id} [{asset.status}]")
 
 
+@app.command(name="import")
+def import_cmd(
+    path: Path = typer.Argument(..., help="Path to sprite sheet image to import."),
+    grid: int = typer.Option(16, "--grid", help="Grid cell size in pixels for slicing."),
+    license: str = typer.Option("CC0", "--license", help="License (e.g. CC0, CC-BY-SA 3.0, GPL 3.0)."),
+    credit: str = typer.Option("Kenney", "--credit", help="Author/source credit for attribution."),
+    size: int | None = typer.Option(None, "--size", help="Target canvas size (default: project.json size)."),
+    kind: str = typer.Option("still", "--kind", help="Asset kind: still, tile, anim."),
+    anchor: str = typer.Option("feet", "--anchor", help="Framing anchor: feet, center, top."),
+    prefix: str | None = typer.Option(None, "--prefix", help="Asset ID prefix override."),
+    outline: bool = typer.Option(False, "--outline", help="Add 1px outline to imported sprites."),
+) -> None:
+    """Slice, palette-lock and import sprites with full license attribution."""
+    from .providers.imports import import_sheet
+
+    ws = _ws()
+    try:
+        imported = import_sheet(
+            ws=ws,
+            input_path=path,
+            grid=grid,
+            target_size=size,
+            license=license,
+            credit=credit,
+            kind=kind,
+            anchor=anchor,
+            prefix=prefix,
+            outline=outline,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"import error: {exc}")
+        raise typer.Exit(1) from exc
+
+    typer.echo(f'imported {len(imported)} assets from {path.name} (credited to "{credit}" [{license}])')
+    for a in imported[:5]:
+        typer.echo(f"  {a.id} [{a.status}] ({a.w}x{a.h})")
+    if len(imported) > 5:
+        typer.echo(f"  ... and {len(imported) - 5} more")
+
+
 @app.command()
 def export(
     atlas: str = typer.Option("game", "--atlas", help="Atlas name (used for <name>.png and <name>.json)."),
