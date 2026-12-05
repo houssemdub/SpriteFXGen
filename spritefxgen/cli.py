@@ -228,3 +228,28 @@ def reject(
     ws = _ws()
     asset = pipeline.reject_asset(ws, asset_id, reason=reason)
     typer.echo(f"rejected asset: {asset.id} [{asset.status}]")
+
+
+@app.command()
+def export(
+    atlas: str = typer.Option("game", "--atlas", help="Atlas name (used for <name>.png and <name>.json)."),
+    padding: int = typer.Option(2, "--padding", help="Padding between sprite frames in pixels."),
+    extrude: bool = typer.Option(False, "--extrude", help="Duplicate 1px border around frames for filtering."),
+) -> None:
+    """Pack approved assets into a single texture atlas and generate CREDITS.md."""
+    from . import pipeline
+
+    ws = _ws()
+    try:
+        res = pipeline.export_atlas(ws, atlas_name=atlas, padding=padding, extrude=extrude)
+    except (ValueError, RuntimeError) as exc:
+        typer.echo(f"export error: {exc}")
+        raise typer.Exit(1) from exc
+
+    typer.echo(
+        f"exported atlas: {res['atlas']} ({res['width']}x{res['height']}, {res['frames_count']} frames)\n"
+        f"  png: {res['png_path']}\n"
+        f"  json: {res['json_path']}\n"
+        f"  credits: {res['credits_path']}\n"
+        f"  assets exported: {res['assets_exported']}"
+    )

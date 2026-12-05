@@ -5,7 +5,7 @@
 - [x] **M1 Stills:** `sfxg add "a red health potion" --kind still --size 32 --seed 7 --n 4` → 4 normalized, palette-locked 32×32 PNGs + contact sheets in library; `sfxg regen <id>` is byte-identical (hash-asserted test).
 - [x] **M2 FX:** `sfxg fx render ice/frost-nova` with the master palette → sheet + Aseprite-style JSON ingested; `sfxg fx check` passes; `meta.pixelfx.act` timing preserved in asset metadata.
 - [x] **M3 Review:** Contact sheets (1×/3×) + GIF auto-built for every asset; `sfxg review <id>` (VLM triage optional) and `sfxg approve <id>` work via CLI and API; human approval is the final gate.
-- [ ] **M4 Export:** `sfxg export --atlas game --padding 2 --extrude` → one atlas PNG + Aseprite json-hash JSON that loads in Phaser/Godot; `CREDITS.md` correct (pixelfx MIT, LPC/CC0 rows, no weights, no pixelfx gallery fonts).
+- [x] **M4 Export:** `sfxg export --atlas game --padding 2 --extrude` → one atlas PNG + Aseprite json-hash JSON that loads in Phaser/Godot; `CREDITS.md` correct (pixelfx MIT, LPC/CC0 rows, no weights, no pixelfx gallery fonts).
 - [ ] **M5 Dashboard:** `sfxg serve` → `127.0.0.1:8710`: single inline HTML file, tabs Library/Generate/Review/Atlases/Settings, card grid + status badges, dark/light toggle, SSE job progress, 1×/3× viewer with approve/reject, Settings persisted to `project.json`.
 - [ ] **M6 Imports:** `sfxg import pack.png --grid 16 --license CC0 --credit "Kenney"` → sliced, normalized, credited assets.
 - [ ] **M7 Polish:** Batch queue, Pixelorama round-trip (`--headless` export re-import), README quickstart that reproduces M1 from scratch, complete `sfxg --help`.
@@ -65,3 +65,45 @@
 - `pytest tests/acceptance/test_m3.py`: passed.
 - `ruff check .` and `ruff format --check .`: Clean.
 - Tagged `m3`.
+
+---
+
+## M4 Export
+### Plan
+1. Implement `imaging/packer.py` using `rectpack` (MaxRects algorithm, no rotation, padding and extrude support).
+2. Generate Aseprite JSON-hash format (`frames` dict with frame, spriteSourceSize, sourceSize, duration, pivot, and `meta` with image, size, frameTags) compatible with Phaser and Godot.
+3. Implement `CREDITS.md` generator: pixelfx MIT notice, RD Flow commercial license notice, CC0/LPC attribution rows, asserting no model weights or vendor code included.
+4. Implement `sfxg export --atlas <name> [--padding N] [--extrude]` in `cli.py` and `pipeline.py`.
+5. Transition exported assets `approved -> exported` and record atlas in `atlases` SQLite table.
+6. Write `tests/acceptance/test_m4.py` verifying atlas PNG generation, Aseprite json-hash format parsing, Godot/Phaser compatibility, and CREDITS.md validation.
+7. Verify acceptance gate and ruff checks.
+
+### Acceptance Gate Result
+- `pytest tests/acceptance/test_m4.py`: passed (2 passed).
+- Verified `sfxg export --atlas game --padding 2 --extrude` generates:
+  - Power-of-two PNG texture atlas with padding and extruded outer border pixels.
+  - Aseprite json-hash formatted manifest (`frames` dict, `meta.frameTags`, duration, pivot) loadable in Phaser and Godot.
+  - `CREDITS.md` generated with pixelfx MIT notice, RD Flow commercial license and AI training prohibition, and asset attribution table.
+  - Verified Golden Rule 1 export safety (asserting no model weights, vendor code, or fonts present in exports).
+  - Status transition `approved -> exported` recorded in DB.
+  - Database `atlases` table populated.
+  - API export endpoints verified: `POST /api/export`, `GET /api/atlases`, `GET /api/atlases/{name}`, `GET /atlases/{filename}`.
+- `ruff check .` and `ruff format --check .`: Clean.
+- Tagged `m4`.
+
+---
+
+## M5 Dashboard
+### Plan
+1. Implement `web/index.html` as a single file with inline CSS and JS, zero external fonts or CDN dependencies.
+2. Dark/light theme toggle with local persistence (defaulting to dark mode).
+3. Five tabs:
+   - **Library**: Card grid with status badges, filters by kind and status, quick inspection.
+   - **Generate**: Forms for still generation (`sfxg add`) and procedural FX (`sfxg fx render`).
+   - **Review**: Side-by-side 1x and 3x sprite / contact viewer, preview GIF player, VLM score and issue breakdowns, approve and reject buttons.
+   - **Atlases**: List generated atlases, view power-of-two atlas previews, manifest inspector, and trigger new exports with padding/extrude controls.
+   - **Settings**: View and edit project configuration (`project.json`): palette, sizes, anchors, Ollama endpoint, vendor paths.
+4. SSE (Server-Sent Events) live job progress on `/api/events` with real-time UI status updates.
+5. Implement `sfxg serve [--host 127.0.0.1] [--port 8710]` CLI command and FastAPI static/mount endpoints.
+6. Write `tests/acceptance/test_m5.py` verifying dashboard serving, HTML inline purity, SSE endpoint, and settings persistence.
+7. Verify acceptance gate and ruff checks.

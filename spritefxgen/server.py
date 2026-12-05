@@ -26,6 +26,12 @@ class RejectRequest(BaseModel):
     reason: str = ""
 
 
+class ExportRequest(BaseModel):
+    atlas: str = "game"
+    padding: int = 2
+    extrude: bool = False
+
+
 @app.get("/api/health")
 def get_health() -> dict[str, str]:
     return {"status": "ok"}
@@ -135,4 +141,68 @@ def get_asset_file(asset_id: str, filename: str) -> FileResponse:
     target = ws.resolve("assets", asset_id, filename)
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"file {filename} not found for {asset_id}")
+    return FileResponse(target)
+
+
+@app.post("/api/export")
+def export_atlas_endpoint(req: ExportRequest = ExportRequest()) -> dict[str, Any]:
+    ws = _ws()
+    try:
+        res = pipeline.export_atlas(ws, atlas_name=req.atlas, padding=req.padding, extrude=req.extrude)
+        return {
+            "status": "ok",
+            "atlas": res["atlas"],
+            "png_path": res["png_path"].relative_to(ws.root).as_posix(),
+            "json_path": res["json_path"].relative_to(ws.root).as_posix(),
+            "credits_path": res["credits_path"].relative_to(ws.root).as_posix(),
+            "assets_exported": res["assets_exported"],
+            "frames_count": res["frames_count"],
+            "width": res["width"],
+            "height": res["height"],
+        }
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/atlases")
+def list_atlases() -> list[dict[str, Any]]:
+    ws = _ws()
+    conn = db.init_db(ws.db_path)
+    rows = db.list_atlases(conn)
+    conn.close()
+    return [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "png_path": r["png_path"],
+            "json_path": r["json_path"],
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+@app.get("/api/atlases/{name}")
+def get_atlas(name: str) -> dict[str, Any]:
+    ws = _ws()
+    conn = db.init_db(ws.db_path)
+    r = db.get_atlas(conn, name)
+    conn.close()
+    if r is None:
+        raise HTTPException(status_code=404, detail=f"atlas {name!r} not found")
+    return {
+        "id": r["id"],
+        "name": r["name"],
+        "png_path": r["png_path"],
+        "json_path": r["json_path"],
+        "created_at": r["created_at"],
+    }
+
+
+@app.get("/atlases/{filename}")
+def get_atlas_file(filename: str) -> FileResponse:
+    ws = _ws()
+    target = ws.resolve("atlases", filename)
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail=f"file {filename} not found in atlases")
     return FileResponse(target)

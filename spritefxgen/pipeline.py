@@ -10,9 +10,10 @@ from typing import Any
 
 from PIL import Image
 
-from . import config, db
+from . import config, credits, db
 from .imaging.contactsheet import save_asset_previews
 from .imaging.normalize import normalize_sprite
+from .imaging.packer import FrameInput, pack_atlas
 from .imaging.palette import palette_hash, parse_palette
 from .providers.base import AssetSpec, GeneratedImage, Provider
 from .providers.captions import expand_caption
@@ -322,3 +323,196 @@ def reject_asset(
     if final_asset is None:
         raise RuntimeError(f"failed to load rejected asset: {aid}")
     return final_asset
+
+
+def export_atlas(
+    ws: config.Workspace,
+    atlas_name: str = "game",
+    padding: int = 2,
+    extrude: bool = False,
+) -> dict[str, Any]:
+    """Pack approved assets into an Aseprite json-hash atlas and generate CREDITS.md."""
+    conn = db.init_db(ws.db_path)
+    try:
+        all_assets = db.list_assets(conn)
+        exportable = [a for a in all_assets if a.status in ("approved", "exported")]
+        if not exportable:
+            raise ValueError("no approved assets found to export")
+
+        frames: list[FrameInput] = []
+
+        for asset in exportable:
+            asset_dir = ws.resolve(asset.path)
+            anchor = asset.anchor or "feet"
+            if anchor == "feet":
+                default_pivot = (0.5, 1.0)
+            elif anchor == "center":
+                default_pivot = (0.5, 0.5)
+            elif anchor == "top":
+                default_pivot = (0.5, 0.0)
+            else:
+                default_pivot = (0.5, 1.0)
+
+            if asset.kind == "still":
+                variant = asset.meta.get("selected_variant", 0)
+                var_file = asset_dir / f"{variant:02d}.png"
+                if not var_file.is_file():
+                    var_file = asset_dir / "00.png"
+                if not var_file.is_file():
+                    pngs = [
+                        p
+                        for p in sorted(asset_dir.glob("*.png"))
+                        if not p.name.startswith("contact_") and p.name != "preview.png"
+                    ]
+                    if pngs:
+                        var_file = pngs[0]
+                    else:
+                        continue
+                img = Image.open(var_file).convert("RGBA")
+                frames.append(
+                    FrameInput(
+                        id=asset.id,
+                        image=img,
+                        duration_ms=100,
+                        tag=asset.id,
+                        pivot=default_pivot,
+                    )
+                )
+
+            elif asset.kind == "fx":
+                sheet_json_path = asset_dir / "sheet.json"
+                sheet_png_path = asset_dir / "sheet.png"
+                if sheet_json_path.is_file() and sheet_png_path.is_file():
+                    sheet_data = json.loads(sheet_json_path.read_text(encoding="utf-8"))
+                    sheet_img = Image.open(sheet_png_path).convert("RGBA")
+                    pfx_meta = sheet_data.get("meta", {}).get("pixelfx", {})
+                    pfx_pivot = pfx_meta.get("pivot")
+                    pivot = (
+                        (float(pfx_pivot[0]), float(pfx_pivot[1]))
+                        if pfx_pivot and len(pfx_pivot) == 2
+                        else default_pivot
+                    )
+
+                    fx_frames = sheet_data.get("frames", [])
+                    for idx, f in enumerate(fx_frames):
+                        rect = f["frame"]
+                        crop = sheet_img.crop((rect["x"], rect["y"], rect["x"] + rect["w"], rect["y"] + rect["h"]))
+                        dur = int(f.get("duration", 100))
+                        frames.append(
+                            FrameInput(
+                                id=f"{asset.id} {idx}",
+                                image=crop,
+                                duration_ms=dur,
+                                tag=asset.id,
+                                pivot=pivot,
+                            )
+                        )
+
+            elif asset.kind == "anim":
+                sheet_json_path = asset_dir / "sheet.json"
+                sheet_png_path = asset_dir / "sheet.png"
+                if sheet_json_path.is_file() and sheet_png_path.is_file():
+                    sheet_data = json.loads(sheet_json_path.read_text(encoding="utf-8"))
+                    sheet_img = Image.open(sheet_png_path).convert("RGBA")
+                    for idx, f in enumerate(sheet_data.get("frames", [])):
+                        rect = f["frame"]
+                        crop = sheet_img.crop((rect["x"], rect["y"], rect["x"] + rect["w"], rect["y"] + rect["h"]))
+                        dur = int(f.get("duration", 100))
+                        frames.append(
+                            FrameInput(
+                                id=f"{asset.id} {idx}",
+                                image=crop,
+                                duration_ms=dur,
+                                tag=asset.id,
+                                pivot=default_pivot,
+                            )
+                        )
+                else:
+                    num_pngs = sorted(
+                        [
+                            p
+                            for p in asset_dir.glob("*.png")
+                            if not p.name.startswith("contact_") and p.name != "preview.png"
+                        ]
+                    )
+                    cfg = ws.load()
+                    fps = int(cfg.get("fps", 12))
+                    dur = 1000 // fps if fps > 0 else 100
+                    for idx, p in enumerate(num_pngs):
+                        frames.append(
+                            FrameInput(
+                                id=f"{asset.id} {idx}",
+                                image=Image.open(p).convert("RGBA"),
+                                duration_ms=dur,
+                                tag=asset.id,
+                                pivot=default_pivot,
+                            )
+                        )
+
+            elif asset.kind == "tile":
+                pngs = [
+                    p
+                    for p in sorted(asset_dir.glob("*.png"))
+                    if not p.name.startswith("contact_") and p.name != "preview.png"
+                ]
+                if pngs:
+                    img = Image.open(pngs[0]).convert("RGBA")
+                    frames.append(
+                        FrameInput(
+                            id=asset.id,
+                            image=img,
+                            duration_ms=100,
+                            tag=asset.id,
+                            pivot=(0.0, 0.0),
+                        )
+                    )
+
+        if not frames:
+            raise RuntimeError("no frames extracted from approved assets")
+
+        atlases_dir = ws.resolve("atlases")
+        atlases_dir.mkdir(parents=True, exist_ok=True)
+
+        atlas_img, json_data = pack_atlas(
+            frames,
+            padding=padding,
+            extrude=extrude,
+            image_filename=f"{atlas_name}.png",
+        )
+
+        png_path = atlases_dir / f"{atlas_name}.png"
+        json_path = atlases_dir / f"{atlas_name}.json"
+        atlas_img.save(png_path)
+        json_path.write_text(json.dumps(json_data, indent=2), encoding="utf-8")
+
+        # Generate and save CREDITS.md
+        credits_text = credits.generate_credits(exportable)
+        credits_path = ws.resolve("CREDITS.md")
+        credits_path.write_text(credits_text, encoding="utf-8")
+        (atlases_dir / "CREDITS.md").write_text(credits_text, encoding="utf-8")
+
+        # Assert no forbidden files (weights, vendor code, fonts)
+        credits.verify_export_safety(atlases_dir)
+
+        # Transition assets approved -> exported
+        for a in exportable:
+            if a.status == "approved":
+                transition_status(conn, a.id, "approved", "exported")
+
+        # Record atlas in DB
+        rel_png = png_path.relative_to(ws.root).as_posix()
+        rel_json = json_path.relative_to(ws.root).as_posix()
+        db.upsert_atlas(conn, name=atlas_name, png_path=rel_png, json_path=rel_json)
+
+        return {
+            "atlas": atlas_name,
+            "png_path": png_path,
+            "json_path": json_path,
+            "credits_path": credits_path,
+            "assets_exported": len(exportable),
+            "frames_count": len(frames),
+            "width": atlas_img.width,
+            "height": atlas_img.height,
+        }
+    finally:
+        conn.close()
