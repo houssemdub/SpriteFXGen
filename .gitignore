@@ -28,3 +28,7 @@ experiments/wan_spike/*/
 
 # Wan 14B spike outputs
 experiments/wan14b_spike/out/
+
+# Wan 14B experiment dumps (keep run_comfy.py only)
+experiments/wan14b_spike/*/
+experiments/wan14b_spike/*.json
