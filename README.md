@@ -26,7 +26,8 @@ All project milestones defined in `SPEC.md` are completed, tested, and tagged in
 ## Key Features
 
 - **Diffusion Sprites:** RD Flow 64 integration generating 64×64 pixel art sprites with palette locking and deterministic seeds.
-- **Procedural Action Animations:** Dedicated animation engine that transforms any still sprite into fluid action loops: **Idle** (breathing & bob), **Walk** (cyclic stride), **Attack** (windup, lunge & slash arc), **Hurt** (impact flash & recoil), and **Death** (collapse).
+- **Procedural Action Animations:** A silhouette-aware auto-rig engine turns any still sprite into nine game-ready states: **Idle**, **AFK**, **Walk**, **Run**, **Crouch**, **Jump**, **Attack**, **Hurt**, and **Death**. It infers humanoid, winged, quadruped or blob anatomy, then inverse-warps the original pixels so limbs never tear, holes never open, and every frame stays palette-locked.
+- **Automatic Variant Picking:** Deterministic quality scoring measures silhouette fill, connectedness, stray pixels, symmetry and canvas margins to choose the cleanest generation as the hero variant.
 - **Procedural VFX:** Pixelfx integration rendering combat, elemental, and environmental VFX into Aseprite-compatible sprite sheets with preserved act timing.
 - **Image Normalization:** Pure functional imaging pipeline (`k-centroid` downscaling, palette snapping, bounding box trimming, feet-anchor canvas framing, optional 1px outlines).
 - **Automated Contact Sheets:** Every asset gets `contact_1x.png`, `contact_3x.png` (nearest-neighbor), and animated `preview.gif`.
@@ -36,6 +37,45 @@ All project milestones defined in `SPEC.md` are completed, tested, and tagged in
 - **Local Dashboard:** Single-file inline web UI on `http://127.0.0.1:8710` with dark/light themes, card grid, side-by-side 1×/3× inspection, and live Server-Sent Events (SSE) progress.
 - **Sprite Pack Imports:** Slice CC0/LPC sprite sheets with automatic palette conversion and metadata tracking.
 - **Batch Queue & Pixelorama:** Batch generation from manifest files with SQLite job logging and Pixelorama editing round-trip.
+
+---
+
+## Sprite Examples
+
+Every sprite below was generated locally by the pipeline, palette-snapped, and normalized to a
+feet-anchored 32×32 canvas. Contact sheets show the four candidate variants produced per prompt
+before the quality scorer picks a hero variant. Full outputs live in the gitignored
+`project/assets/` workspace; copies are kept in [`docs/examples/`](docs/examples) for documentation.
+
+### Generated Sprites
+
+| Arcane Knight | Ember Fox | Storm Harpy |
+|:---:|:---:|:---:|
+| <img src="docs/examples/arcane-knight.png" width="360" alt="Arcane Knight — four generated variants"> | <img src="docs/examples/ember-fox.png" width="360" alt="Ember Fox — four generated variants"> | <img src="docs/examples/storm-harpy.png" width="360" alt="Storm Harpy — four generated variants"> |
+| Winged humanoid · `rdflow` | Quadruped · `rdflow` | Winged · `rdflow` |
+
+| Moss Slime | Black Bat | Dragon Hybrid |
+|:---:|:---:|:---:|
+| <img src="docs/examples/moss-slime.png" width="360" alt="Moss Slime — four generated variants"> | <img src="docs/examples/black-bat.png" width="360" alt="Black Bat — four generated variants"> | <img src="docs/examples/dragon-hybrid.png" width="360" alt="Dragon Hybrid — four generated variants"> |
+| Blob anatomy · `rdflow` | Winged · `rdflow` | Exported · `rdflow` |
+
+### Procedural Action States
+
+`sfxg animate <id> --actions all` silhouette-rigs a still sprite into nine tuned states
+(**idle**, **afk**, **walk**, **run**, **crouch**, **jump**, **attack**, **hurt**, **death**).
+Each frame is inverse-warped from the original pixels, so the silhouette stays intact and
+palette-locked. The GIFs below are the exact per-state outputs.
+
+| Arcane Knight — Idle | Arcane Knight — Walk | Arcane Knight — Attack |
+|:---:|:---:|:---:|
+| <img src="docs/examples/arcane-knight-idle.gif" width="160" alt="Arcane Knight idle animation"> | <img src="docs/examples/arcane-knight-walk.gif" width="160" alt="Arcane Knight walk animation"> | <img src="docs/examples/arcane-knight-attack.gif" width="160" alt="Arcane Knight attack animation"> |
+
+| Ember Fox — Run | Ember Fox — Attack |
+|:---:|:---:|
+| <img src="docs/examples/ember-fox-run.gif" width="160" alt="Ember Fox run animation"> | <img src="docs/examples/ember-fox-attack.gif" width="160" alt="Ember Fox attack animation"> |
+
+> Generated images follow the RD Flow image license (commercial use permitted); the model and
+> weights are never shipped. Every export contains an auto-generated `CREDITS.md` with attribution.
 
 ---
 
@@ -112,7 +152,7 @@ sfxg serve
 | `sfxg doctor [--json]` | Validate Python, Node, PyTorch, CUDA, VRAM, vendors, weights, and DB. |
 | `sfxg status` | List assets in the library and their pipeline states. |
 | `sfxg add <prompt> [--size N] [--seed S] [--n N] [--anchor feet\|center\|top]` | Generate and normalize still sprites. |
-| `sfxg animate <id> [--actions all\|idle,walk,attack,hurt,death] [--fps 10]` | Synthesize living procedural animations for an asset. |
+| `sfxg animate <id> [--actions all\|idle,afk,walk,run,crouch,jump,attack,hurt,death] [--fps 0]` | Synthesize nine tuned procedural animations; `--fps 0` uses per-action timing. |
 | `sfxg regen <id>` | Re-generate an asset byte-for-byte from its stored metadata. |
 | `sfxg review <id> [--vlm/--no-vlm]` | Triage an asset with visual rubric and local Ollama VLM. |
 | `sfxg approve <id> [--note NOTE]` | Transition asset state to `approved` (human approval gate). |
