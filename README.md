@@ -23,25 +23,29 @@ override it with `sfxg select <id> --variant N`. Full outputs live in the gitign
 | <img src="docs/examples/banana-knight.png" width="720" alt="Banana Knight — four generated variants"> |
 | Humanoid rig · `rdflow` · procedural idle/attack + **Wan video walk** |
 
+| Humanoid rig · `rdflow` · **Wan 2.2 A14B + pixel-animate LoRA walk + attack** |
+
 ### Animation Backends
 
 The default **procedural** backend is CPU-only and deterministic: it silhouette-rigs the
-still into nine states and keeps every frame palette-locked. A local **Wan 2.2 TI2V-5B**
-video backend is also wired (`--backend video`), but 5B image-to-video re-renders the
-character and drifts after a few frames; it is marked experimental and **rejected by the
-fidelity gate** when output falls too far from the base sprite (similarity < 0.65). The
-pipeline then automatically falls back to procedural. For production video animation the
-recommended path is **Wan 2.2 I2V-A14B + the `Wan2-2-pixel-animate` LoRA** through
-ComfyUI/GGUF; the provider already accepts a `lora` path, but that 14B path is not yet
-tested on the 10 GB budget.
+still into nine states and keeps every frame palette-locked. The production AI path is now
+**Wan 2.2 I2V-A14B** + the **`Wan2-2-pixel-animate` LoRA**, run locally through ComfyUI
+portable (`sfxg animate <id> --actions walk --backend video --video-provider comfyui`).
+The graph uses the Q3_K_M GGUF expert pair, lightx2v 4-step LoRAs, DDIM, CFG 1.1 and shift 5.0.
+It preserves the character's pixel-art design: the banana knight's 45 raw frames reduce to a
+**27-frame** palette-locked 96×96 loop (similarity 0.622, stability 0.879, seam 0.018), and
+the same path generated a 45-frame attack (similarity 0.742).
 
-| Banana Knight — procedural walk | Banana Knight — attack | Crystal Slime — walk |
+The older **Wan 2.2 TI2V-5B** backend remains experimental and is fidelity-gated; drifting
+clips are rejected and the action falls back to procedural.
+
+| Banana Knight — Wan pixel walk | Banana Knight — attack | Crystal Slime — walk |
 |:---:|:---:|:---:|
-| <img src="docs/examples/banana-knight-walk.gif" width="160" alt="Banana Knight procedural walk"> | <img src="docs/examples/banana-knight-attack.gif" width="160" alt="Banana Knight attack"> | <img src="docs/examples/crystal-slime-walk.gif" width="160" alt="Crystal Slime walk"> |
+| <img src="docs/examples/banana-knight-walk-wan.gif" width="160" alt="Banana Knight Wan 2.2 A14B pixel walk"> | <img src="docs/examples/banana-knight-attack.gif" width="160" alt="Banana Knight attack"> | <img src="docs/examples/crystal-slime-walk.gif" width="160" alt="Crystal Slime walk"> |
 
-Measured Wan 5B experiment on the RTX 3080 (kept for reference, not used for final assets):
-480×480, 49 frames, 20 steps, **6.88 GB peak VRAM**, 69 s load + 188 s generation. It is a
-useful motion preview, but not a pixel-faithful sprite source.
+Measured on the RTX 3080: 832×480, 45 frames, 4 steps, **~157 s generation** after model load,
+peak **~12 GB VRAM** with ComfyUI `--lowvram`. A strict 10 GB budget needs Q2_K quants or
+`--novram` (slower). The 5B probe still fits 6.88 GB and remains available for motion previews.
 
 ### Generated Sprites
 
@@ -102,7 +106,7 @@ All project milestones defined in `SPEC.md` are completed, tested, and tagged in
 ## Key Features
 
 - **Diffusion Sprites:** RD Flow 64 integration generating 64×64 pixel art sprites with palette locking and deterministic seeds. Character generation defaults to RD Flow's native 64px.
-- **Dual Animation Backends:** A silhouette-aware procedural auto-rig (CPU, deterministic) and an experimental local **Wan 2.2 TI2V-5B** video backend behind the same action interface. The video backend is fidelity-gated: drifting 5B clips are rejected and automatically fall back to procedural. Production video animation is planned around Wan 2.2 I2V-A14B + the pixel-animate LoRA (provider LoRA hook ready).
+- **Dual Animation Backends:** A silhouette-aware procedural auto-rig (CPU, deterministic) and a production local **Wan 2.2 I2V-A14B + `Wan2-2-pixel-animate` LoRA** backend through ComfyUI/GGUF. The A14B path preserves pixel-art identity (45 raw frames → 27-frame loop at similarity 0.622); the 5B TI2V path remains experimental and fidelity-gated.
 - **Larger Action Canvas:** Actions render on a shared 96×96 canvas for a 64px still, with one fixed foot pivot, so jumps, lunges and weapon arcs have room and atlas pivots stay stable.
 - **Video-to-Pixel Refiner:** Pure functions key out the background, pixelize every frame on one grid, palette-lock, stabilize the foot pivot, remove single-frame speckle, pick a clean loop seam and select key poses.
 - **Side-View Quality Scoring:** Symmetry is dropped for side-view characters; separated legs, visible feet and silhouette cleanliness pick the hero variant. The top three candidates are stored and can be chosen in the dashboard.
@@ -121,7 +125,7 @@ All project milestones defined in `SPEC.md` are completed, tested, and tagged in
 ## Golden Rules
 
 1. **Licenses:** RD Flow 64 *images* are commercial-OK; the *model* is not shippable. Wan 2.2 is Apache 2.0. Game exports contain only asset files and auto-generated `CREDITS.md`. Outputs must never be used as AI training data.
-2. **GPU Discipline:** Exactly one GPU job at a time via a global lock. Budget: 10 GB VRAM. The experimental Wan 5B probe peaked at 6.88 GB with sequential CPU offload and unloads before RD Flow or Ollama.
+2. **GPU Discipline:** Exactly one GPU job at a time via a global lock. The 10 GB budget is the baseline; the A14B pixel-LoRA path peaks at ~12 GB with ComfyUI `--lowvram` and fits a 12 GB card (use Q2_K or `--novram` for a strict 10 GB limit). The 5B probe peaks at 6.88 GB. Both unload before RD Flow or Ollama.
 3. **Reproducibility:** Procedural generation and effects are strictly seeded and byte-identical. Video actions store raw clip frames under `assets/<id>/raw/<action>/` (with hashes) and replay them; drifting 5B clips are rejected by the fidelity gate and fall back to procedural.
 4. **Safety:** Subprocesses use list arguments without `shell=True`. Server binds strictly to `127.0.0.1`. Zero telemetry.
 5. **Human Approval:** VLM only triages; human approval (`sfxg approve`) is required before an asset can be exported.
@@ -148,24 +152,41 @@ pip install -e .[dev]
 sfxg doctor
 ```
 
-### Optional: experimental Wan video backend
+### Optional: Wan 2.2 I2V-A14B + pixel-animate LoRA (ComfyUI)
+
+The production video backend is local ComfyUI portable with three pieces:
 
 ```bash
-# ~30 GB download; runs offline afterwards. Apache 2.0.
-hf download Wan-AI/Wan2.2-TI2V-5B-Diffusers --local-dir vendor/wan2.2-ti2v-5b
-pip install diffusers==0.43.0 accelerate ftfy
-# set project.json -> animation.backend = "video"
-# animation.video = { model: "vendor/wan2.2-ti2v-5b", width: 480, height: 480,
-#                     loop_frames: 9, oneshot_frames: 25, steps: 30, guidance: 1.0,
-#                     offload: "sequential", min_base_similarity: 0.65 }
+# 1. ComfyUI portable (~4.6 GB extracted) + custom nodes
+#    extract ComfyUI_windows_portable_nvidia.7z to vendor/comfyui-portable/
+git clone https://github.com/city96/ComfyUI-GGUF vendor/comfyui-portable/ComfyUI_windows_portable/ComfyUI/custom_nodes/ComfyUI-GGUF
+git clone https://github.com/princepainter/ComfyUI-PainterNodes vendor/comfyui-portable/ComfyUI_windows_portable/ComfyUI/custom_nodes/ComfyUI-PainterNodes
+vendor/comfyui-portable/ComfyUI_windows_portable/python_embeded/python.exe -m pip install gguf soundfile
+
+# 2. Wan 2.2 I2V-A14B Q3_K_M GGUF expert pair
+hf download bullerwins/Wan2.2-I2V-A14B-GGUF \
+  --include "wan2.2_i2v_high_noise_14B_Q3_K_M.gguf" \
+  --include "wan2.2_i2v_low_noise_14B_Q3_K_M.gguf" --local-dir vendor/wan14b-gguf
+
+# 3. Text encoder, VAE, 4-step LoRAs, and the pixel-animate adapter
+hf download Comfy-Org/Wan_2.2_ComfyUI_Repackaged \
+  --include "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors" \
+  --include "split_files/vae/wan_2.1_vae.safetensors" \
+  --include "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors" \
+  --include "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors" \
+  --local-dir vendor/wan14b-comfy
+hf download styly-agents/Wan2-2-pixel-animate \
+  --include "wan2.2_animate_adapter_model.safetensors" --local-dir vendor/wan2.2-pixel-lora
 ```
 
-The 5B model is a motion preview, not a pixel-faithful source: it re-renders the character
-and hallucinates background streaks after a few frames. The refiner masks to the base
-silhouette, snaps to the base's dominant colours, and rejects the clip when it drifts more
-than the fidelity threshold. For production, use **Wan 2.2 I2V-A14B** with the
-**`styly-agents/Wan2-2-pixel-animate`** LoRA (Apache-2.0-compatible workflow) and set
-`animation.video.lora` to its path; that path needs more VRAM and is not tested here.
+`extra_model_paths.yaml` points ComfyUI at those folders. The provider starts the server,
+submits a PainterI2V graph (45 frames, 4 steps, DDIM, CFG 1.1, shift 5.0, motion amplitude
+1.15), waits for `/history`, and calls `/free` so RD Flow can load afterwards.
+
+The older **Wan 2.2 TI2V-5B** diffusers path remains available with
+`--video-provider wan`, but it is a motion preview only: it re-renders the character and
+drifts. The refiner masks to the base silhouette, snaps to the base's dominant colours, and
+rejects clips below the fidelity threshold.
 
 ---
 
@@ -183,8 +204,8 @@ sfxg add "ember fox spirit" --kind still --size 64 --seed 7 --n 4 --provider rdf
 # 3. Verify byte-for-byte reproducibility (procedural actions re-render; video replays)
 sfxg regen ember-fox-spirit
 
-# 4. Optional experimental video motion preview (falls back if it drifts)
-sfxg animate ember-fox-spirit --actions walk --backend video --video-provider wan
+# 4. Optional AI animation (Wan 2.2 A14B + pixel-animate LoRA, ComfyUI)
+sfxg animate ember-fox-spirit --actions walk --backend video --video-provider comfyui
 
 # 5. Triage and review
 sfxg review ember-fox-spirit
@@ -209,7 +230,7 @@ sfxg serve
 | `sfxg doctor [--json]` | Validate Python, Node, PyTorch, CUDA, VRAM, vendors, weights, and DB. |
 | `sfxg status` | List assets in the library and their pipeline states. |
 | `sfxg add <prompt> [--size N] [--seed S] [--n N] [--anchor feet\|center\|top]` | Generate and normalize still sprites; characters default to 64px. |
-| `sfxg animate <id> [--actions all\|…] [--fps 0] [--backend procedural\|video] [--video-provider wan\|fake]` | Synthesize nine tuned actions with the rig or a local Wan video model. |
+| `sfxg animate <id> [--actions all\|…] [--fps 0] [--backend procedural\|video] [--video-provider comfyui\|wan\|fake]` | Synthesize nine tuned actions with the rig or a local Wan 2.2 video model. |
 | `sfxg select <id> --variant N` | Override the quality-ranked hero variant and rebase previews/actions. |
 | `sfxg regen <id>` | Rebuild an asset from metadata (video actions replay stored raw clips). |
 | `sfxg review <id> [--vlm/--no-vlm]` | Triage with the rubric and optional local Ollama VLM (stills + action filmstrips). |

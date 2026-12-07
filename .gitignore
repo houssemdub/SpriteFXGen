@@ -25,3 +25,6 @@ experiments/wan_spike/banana_walk_hashes.json
 
 # Wan spike output directories (script is kept)
 experiments/wan_spike/*/
+
+# Wan 14B spike outputs
+experiments/wan14b_spike/out/

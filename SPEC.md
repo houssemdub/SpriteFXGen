@@ -36,20 +36,23 @@ Two backends sit behind `pipeline.animate_asset`:
 
 - **`procedural`** (default, CPU-only): silhouette-aware rig warping with nine tuned
   actions. Deterministic and byte-identical on every machine.
-- **`video`** (GPU, optional, experimental): **Wan 2.2 TI2V-5B**, Apache-2.0, run locally
-  through `diffusers` with sequential CPU offload. The still is nearest-neighbour upscaled
-  onto a flat magenta key background, animated at 480p with 4n+1 frames, then passed through
-  `imaging/video.py`: base-silhouette masking, dominant-colour palette locking, median
-  cleanup, one global foot-pivot registration, speckle removal, loop-seam selection and
-  key-pose selection.
-  - The 5B model re-renders the character and drifts after a few frames. A **fidelity gate**
-    compares the processed clip to the procedural idle reference and rejects it below
-    `animation.video.min_base_similarity` (default 0.65), falling back to procedural.
+- **`video`** (GPU, optional): two local providers behind one interface.
+  - **`comfyui` (production):** **Wan 2.2 I2V-A14B** Q3_K_M GGUF expert pair + the
+    `styly-agents/Wan2-2-pixel-animate` LoRA, run in ComfyUI portable with PainterI2V.
+    832×480, 45 frames, 4 steps, DDIM, CFG 1.1, shift 5.0, motion amplitude 1.15.
+    Measured on the RTX 3080: ~157 s generation after model load, peak ~12 GB with
+    `--lowvram`; 45 raw frames → 27 stable, palette-locked 96×96 frames (similarity 0.622,
+    stability 0.879, seam 0.018). A strict 10 GB budget needs Q2_K or `--novram`.
+  - **`wan` (experimental):** Wan 2.2 TI2V-5B via diffusers with sequential offload.
+    It re-renders the character and drifts; it is a motion preview only.
+  - Both providers feed `imaging/video.py`: base-silhouette masking, dominant-colour palette
+    locking, median cleanup, one global foot-pivot registration, speckle removal, loop-seam
+    selection and key-pose selection.
+  - A **fidelity gate** compares the processed clip's bbox-normalized appearance to the
+    procedural idle reference. Clips below `animation.video.min_base_similarity` (default
+    0.60) are rejected and the action falls back to procedural.
   - Raw frames and per-frame hashes are stored under `assets/<id>/raw/<action>/`. `sfxg regen`
-    replays them (`backend=replay`) without a GPU.
-  - Production pixel-art animation is planned around **Wan 2.2 I2V-A14B** plus the
-    `styly-agents/Wan2-2-pixel-animate` LoRA (ComfyUI/GGUF); `animation.video.lora` is wired,
-    but that 14B path is not yet validated on the 10 GB budget.
+    replays them (`backend=replay`) without a GPU and is byte-identical.
 - Both backends share the larger action canvas (96×96 for a 64×64 still), the fixed
   foot pivot `(0.5, 0.78)`, per-action durations and events, and the same atlas tags.
 - Pixelfx event layers may be configured under `animation.event_fx` (for example

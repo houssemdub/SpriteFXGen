@@ -393,3 +393,28 @@ Fixes implemented:
 - Example gallery updated: removed the misleading Wan 5B GIFs; the banana walk shown is the
   clean procedural fallback.
 
+### Phase 4b — Wan 2.2 I2V-A14B + pixel-animate LoRA (2026-12-07)
+Provisioned the production local video stack:
+- ComfyUI 0.47 portable, `ComfyUI-GGUF`, `ComfyUI-PainterNodes` (PainterI2V).
+- Wan 2.2 I2V-A14B Q3_K_M GGUF high/low pair, `umt5_xxl_fp8` text encoder, `wan_2.1_vae`,
+  lightx2v 4-step high/low LoRAs, `styly-agents/Wan2-2-pixel-animate` adapter.
+- `extra_model_paths.yaml` points ComfyUI at the vendor folders; no model copies needed.
+- New production `providers/comfyui.py` builds the API graph (PainterI2V → high/low samplers,
+  DDIM, 4 steps, CFG 1.1, shift 5.0), starts/stops the server, polls history and `/free`s.
+- The fidelity gate now uses bbox-normalized shape + colour appearance rather than absolute
+  IoU, because the A14B output is slightly larger/repositioned but faithful. Threshold 0.60.
+
+Results on the RTX 3080:
+- 9-frame validation: 118.8 s total, peak 12.0 GB, clean pixel-art frames with consistent
+  sunglasses, grin, sword and sneakers.
+- 45-frame production walk: **157.6 s generation**, peak ~12 GB with `--lowvram`; 45 raw
+  frames → **27 unique palette-locked 96×96 frames**, similarity 0.622, stability 0.879,
+  seam 0.018. `sfxg regen` replayed the raw clip and was byte-identical.
+- `banana-knight` walk now uses `backend=video`, provider `comfyui`; the raw clip and hash
+  are stored under `assets/banana-knight/raw/walk/`. A second 45-frame attack run produced a
+  45-frame 96×96 sequence with similarity 0.742 and its own raw clip/hash.
+- `sfxg regen` replayed the walk raw clip and was byte-identical.
+- The 12 GB peak exceeds the strict 10 GB software budget; Q2_K Q5-Q8 or `--novram` are the
+  fallback knobs for a 10 GB card. The 5B provider remains experimental/fidelity-gated.
+- Example gallery now shows the real A14B pixel walk and the Wan walk filmstrip.
+

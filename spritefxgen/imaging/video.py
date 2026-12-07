@@ -263,6 +263,32 @@ def _color_hist(arr: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return hist / total if total else hist
 
 
+def appearance_similarity(a: Image.Image, b: Image.Image, size: int = 64) -> float:
+    """Bbox-normalized shape + colour similarity (scale/position independent)."""
+    arr_a = np.array(_rgba(a))
+    arr_b = np.array(_rgba(b))
+    mask_a = arr_a[:, :, 3] > 0
+    mask_b = arr_b[:, :, 3] > 0
+    if not mask_a.any() or not mask_b.any():
+        return 0.0
+
+    def normalized(mask: np.ndarray) -> np.ndarray:
+        ys, xs = np.nonzero(mask)
+        crop = mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+        image = Image.fromarray((crop * 255).astype(np.uint8))
+        return np.array(image.resize((size, size), Image.Resampling.NEAREST)) > 127
+
+    shape_a = normalized(mask_a)
+    shape_b = normalized(mask_b)
+    union = np.logical_or(shape_a, shape_b).sum()
+    shape_iou = float(np.logical_and(shape_a, shape_b).sum()) / float(union) if union else 0.0
+
+    hist_a = _color_hist(arr_a, mask_a)
+    hist_b = _color_hist(arr_b, mask_b)
+    hist_similarity = float(np.minimum(hist_a, hist_b).sum())
+    return round(0.55 * hist_similarity + 0.45 * shape_iou, 4)
+
+
 def frame_stability(a: Image.Image, b: Image.Image) -> float:
     """0..1 similarity of silhouette, size, bbox and palette histogram."""
     arr_a = np.array(_rgba(a))
@@ -518,7 +544,7 @@ def process_video(
         reference = _rgba(reference_image)
         if reference.size != (target_size, target_size):
             reference = reference.resize((target_size, target_size), Image.Resampling.NEAREST)
-        base_similarity = float(np.mean([frame_stability(reference, frame) for frame in cleaned[:3]]))
+        base_similarity = float(np.mean([appearance_similarity(reference, frame) for frame in cleaned[:3]]))
         if base_similarity < min_base_similarity:
             raise VideoQualityError(
                 f"{action}: clip re-renders the character too far from the base "

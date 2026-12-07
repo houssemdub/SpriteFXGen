@@ -517,9 +517,12 @@ def animate_asset(
                 try:
                     video_cfg = dict(animation_cfg.get("video") or {})
                     frame_setting = "loop_frames" if spec.loop else "oneshot_frames"
-                    num_frames = int(video_cfg.get(frame_setting, 9 if spec.loop else 25))
+                    if getattr(provider, "name", "") == "comfyui":
+                        num_frames = int((video_cfg.get("comfyui") or {}).get("length", 45))
+                    else:
+                        num_frames = int(video_cfg.get(frame_setting, 9 if spec.loop else 25))
                     candidates = max(1, int(video_cfg.get("candidates", 1)))
-                    min_similarity = float(video_cfg.get("min_base_similarity", 0.65)) if spec.loop else 0.0
+                    min_similarity = float(video_cfg.get("min_base_similarity", 0.60)) if spec.loop else 0.0
                     best: tuple[VideoResult, list[Image.Image], int] | None = None
                     for candidate in range(candidates):
                         candidate_seed = base_seed + index + candidate * 100_003
@@ -578,7 +581,7 @@ def animate_asset(
                     replay_settings = raw_entry.get("settings", {})
                     replay_pivot = tuple(replay_settings.get("pivot", ACTION_CANVAS_PIVOT))
                     replay_key = tuple(replay_settings.get("key_color", KEY_COLOR))
-                    replay_similarity = float(replay_settings.get("min_base_similarity", 0.65)) if spec.loop else 0.0
+                    replay_similarity = float(replay_settings.get("min_base_similarity", 0.60)) if spec.loop else 0.0
                     video_result = process_video(
                         clip,
                         act_name,

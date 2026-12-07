@@ -68,11 +68,21 @@ sfxg serve                   # dashboard
 
 ### Wan 2.2 video backend setup
 ```bash
-hf download Wan-AI/Wan2.2-TI2V-5B-Diffusers --local-dir vendor/wan2.2-ti2v-5b
-pip install diffusers==0.43.0 accelerate ftfy
-# configure project.json: animation.backend = "video", animation.video.model = "vendor/wan2.2-ti2v-5b"
-# 480p, 49 frames, 20 steps with sequential CPU offload fits the 10 GB budget (~30 GB disk).
+# Production AI animation: Wan 2.2 I2V-A14B Q3_K_M GGUF + pixel-animate LoRA via ComfyUI portable.
+# Extract ComfyUI_windows_portable_nvidia.7z into vendor/comfyui-portable/
+git clone https://github.com/city96/ComfyUI-GGUF vendor/comfyui-portable/ComfyUI_windows_portable/ComfyUI/custom_nodes/ComfyUI-GGUF
+git clone https://github.com/princepainter/ComfyUI-PainterNodes vendor/comfyui-portable/ComfyUI_windows_portable/ComfyUI/custom_nodes/ComfyUI-PainterNodes
+vendor/comfyui-portable/ComfyUI_windows_portable/python_embeded/python.exe -m pip install gguf soundfile
+hf download bullerwins/Wan2.2-I2V-A14B-GGUF --include "wan2.2_i2v_*_14B_Q3_K_M.gguf" --local-dir vendor/wan14b-gguf
+hf download Comfy-Org/Wan_2.2_ComfyUI_Repackaged --include "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors" --include "split_files/vae/wan_2.1_vae.safetensors" --include "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_*_noise.safetensors" --local-dir vendor/wan14b-comfy
+hf download styly-agents/Wan2-2-pixel-animate --include "wan2.2_animate_adapter_model.safetensors" --local-dir vendor/wan2.2-pixel-lora
+# extra_model_paths.yaml points ComfyUI at vendor/wan14b-gguf, vendor/wan14b-comfy/split_files, vendor/wan2.2-pixel-lora.
+# The provider starts/stops ComfyUI, submits PainterI2V, and /free's models after each batch.
+# 832x480, 45 frames, 4 steps, DDIM, CFG 1.1, shift 5.0, motion 1.15: ~157 s, peak ~12 GB with --lowvram.
 ```
+
+The older TI2V-5B diffusers path (`--video-provider wan`) remains experimental and
+fidelity-gated; auto mode selects ComfyUI when the portable install is present.
 
 ## Code style
 - Python 3.11+, full type hints. Dataclasses for domain objects; pydantic only at the

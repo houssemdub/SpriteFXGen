@@ -238,9 +238,20 @@ class FakeVideoProvider:
 
 
 def get_video_provider(name: str | None, ws: config.Workspace) -> WanVideoProvider | FakeVideoProvider:
-    provider = (name or _settings(ws).get("provider") or "wan").lower()
+    provider = (name or _settings(ws).get("provider") or "auto").lower()
     if provider == "fake":
         return FakeVideoProvider(ws)
+    if provider in ("comfyui", "wan14b"):
+        from .comfyui import ComfyUIVideoProvider
+
+        return ComfyUIVideoProvider(ws)
+    if provider == "auto":
+        from .comfyui import ComfyUIVideoProvider
+
+        comfy = ComfyUIVideoProvider(ws)
+        if comfy.available():
+            return comfy
+        return WanVideoProvider(ws)
     if provider == "wan":
         return WanVideoProvider(ws)
     raise ValueError(f"unknown video provider: {name!r}")

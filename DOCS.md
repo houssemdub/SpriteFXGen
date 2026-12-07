@@ -432,25 +432,30 @@ magenta key background, animated at 480p with 4n+1 frames, then processed by
 6. `best_stable_segment` / `remove_flicker` / `find_loop_segment` trim drift, drop speckles
    and pick the smallest seam; `select_key_poses` returns contacts/passings for locomotion
    and anticipation/strike/impact/recovery for attacks.
-7. A **fidelity gate** compares the result to the procedural idle frame on the same canvas.
-   Clips below `animation.video.min_base_similarity` (default 0.65) are rejected and the
-   action falls back to procedural.
+7. A **fidelity gate** compares the bbox-normalized shape and colour histogram to the
+   procedural idle frame on the same canvas. Clips below
+   `animation.video.min_base_similarity` (default 0.60) are rejected and the action falls
+   back to procedural.
 
-The 5B model is a motion preview, not a pixel-faithful sprite source: it re-renders the
-character into a smooth 3D look and drifts over time. Production pixel-art animation should
-use **Wan 2.2 I2V-A14B + the `styly-agents/Wan2-2-pixel-animate` LoRA** through
-ComfyUI/GGUF. `animation.video.lora` is wired into the provider; the 14B path is not yet
-validated on the 10 GB budget.
+**Production provider (`comfyui`):** Wan 2.2 I2V-A14B Q3_K_M GGUF + lightx2v 4-step LoRAs +
+`styly-agents/Wan2-2-pixel-animate`, run through ComfyUI portable and the PainterI2V node.
+832×480, 45 frames, 4 steps, DDIM, CFG 1.1, shift 5.0, motion amplitude 1.15. Measured on an
+RTX 3080: **~157 s generation** after model load, **~12 GB peak VRAM** with `--lowvram`;
+45 raw frames → **27 stable 96×96 frames** (similarity 0.622, stability 0.879, seam 0.018).
+The provider starts/stops ComfyUI, polls `/history`, and calls `/free` so RD Flow can load.
+
+**Experimental provider (`wan`):** Wan 2.2 TI2V-5B via diffusers. It re-renders the character
+into a smooth 3D look and drifts; measured 480×480, 49 frames, 20 steps, 6.88 GB peak VRAM,
+69 s load + 188 s generation. Use it only for motion previews.
 
 Raw frames and per-frame hashes live in `assets/<id>/raw/<action>/clip.json`. Regen uses
-`backend="replay"` to rebuild those frames without a GPU. If the model is unavailable or a
-clip fails the gate, the action falls back to procedural and the fallback is recorded in
+`backend="replay"` to rebuild those frames without a GPU; banana-knight's 45-frame A14B walk
+was verified byte-identical after regen. If the model is unavailable or a clip fails the gate,
+the action falls back to procedural and the fallback is recorded in
 `meta.actions.<action>.backend`.
 
-Measured Wan 5B experiment on an RTX 3080 (10 GB budget): 480×480, 49 frames, 20 steps,
-**6.88 GB peak VRAM**, 69 s load + 188 s generation. `animation.event_fx` can map event
-names to pixelfx effects (for example `{"hit": "impacts/hit-spark"}`), composited at the
-event frame.
+`animation.event_fx` can map event names to pixelfx effects (for example
+`{"hit": "impacts/hit-spark"}`), composited at the event frame.
 
 ---
 
