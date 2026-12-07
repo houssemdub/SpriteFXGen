@@ -26,6 +26,14 @@ def _workspace(tmp_path: Path, monkeypatch) -> config.Workspace:
     return config.Workspace(ws_dir)
 
 
+def _fake_video_config(ws: config.Workspace) -> None:
+    """The fake provider is not a real Wan re-render, so disable the fidelity gate."""
+    cfg = ws.load()
+    video = cfg.setdefault("animation", {}).setdefault("video", {})
+    video["min_base_similarity"] = 0.0
+    ws.save(cfg)
+
+
 def _hashes(root: Path) -> dict[str, str]:
     return {
         p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob("*.png"))
@@ -34,6 +42,7 @@ def _hashes(root: Path) -> dict[str, str]:
 
 def test_video_backend_writes_clips_metadata_and_frames(tmp_path: Path, monkeypatch):
     ws = _workspace(tmp_path, monkeypatch)
+    _fake_video_config(ws)
     assert runner.invoke(app, ["add", "wan fox", "--provider", "fake"]).exit_code == 0
 
     asset = pipeline.animate_asset(
@@ -65,6 +74,7 @@ def test_video_backend_writes_clips_metadata_and_frames(tmp_path: Path, monkeypa
 
 def test_regen_replays_raw_clips_byte_identically(tmp_path: Path, monkeypatch):
     ws = _workspace(tmp_path, monkeypatch)
+    _fake_video_config(ws)
     assert runner.invoke(app, ["add", "replay fox", "--provider", "fake"]).exit_code == 0
     pipeline.animate_asset(ws, "replay-fox", actions=["walk"], backend="video", video_provider="fake")
 
@@ -108,7 +118,8 @@ def test_video_failure_falls_back_to_procedural(tmp_path: Path, monkeypatch):
 
 
 def test_api_accepts_video_backend(tmp_path: Path, monkeypatch):
-    _workspace(tmp_path, monkeypatch)
+    ws = _workspace(tmp_path, monkeypatch)
+    _fake_video_config(ws)
     assert runner.invoke(app, ["add", "api fox", "--provider", "fake"]).exit_code == 0
     resp = client.post(
         "/api/assets/api-fox/animate",
@@ -131,6 +142,7 @@ def test_timing_and_events_scale_to_video_frame_counts():
 
 def test_action_metadata_provides_atlas_loop_and_events(tmp_path: Path, monkeypatch):
     ws = _workspace(tmp_path, monkeypatch)
+    _fake_video_config(ws)
     assert runner.invoke(app, ["add", "atlas fox", "--provider", "fake"]).exit_code == 0
     pipeline.animate_asset(ws, "atlas-fox", actions=["walk", "attack"], backend="video", video_provider="fake")
     assert runner.invoke(app, ["approve", "atlas-fox"]).exit_code == 0

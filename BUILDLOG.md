@@ -369,3 +369,27 @@ weakened, skipped or deleted.
   frames, then `sfxg regen` replayed the stored raw clip byte-identically.
 - README now leads with the example gallery, including the Wan walk GIF/filmstrip.
 
+### Phase 4 follow-up after visual review (2026-12-07)
+Visual inspection of the raw Wan 5B frames showed the real failure mode:
+- Frame 0 is a clean re-render; **pink/purple background streaks start by frame 1–2** and grow.
+- The character itself stays recognisable for ~8 frames, then melts; the 5B I2V model re-renders
+  the pixel sprite as a smooth 3D object rather than preserving pixel art.
+- The old refiner keyed only exact magenta, so pink streaks survived, and palette-snapping the
+  smooth re-render produced multi-colour confetti inside the silhouette.
+
+Fixes implemented:
+- `key_out_background` now despills magenta edges; `lock_background` builds a static mask from
+  the single clean frame 0 (not frames 1–3, which already contain streaks); 3×3 median cleanup.
+- `pixelize_frames` can lock to the base sprite's **dominant 12 colours**; final median + snap.
+- New `best_stable_segment` and a **base-fidelity gate** compare the processed clip to the
+  procedural idle frame on the same canvas. Below `min_base_similarity` (0.65) the clip is
+  rejected and the action falls back to procedural.
+- Shorter loop clips (9 frames), 30 steps, guidance 1.0 with an identity-locked prompt and a
+  stronger negative prompt. The 5B output still fails the gate: banana similarity 0.54–0.59,
+  so the banana walk now correctly falls back to 8 procedural frames.
+- Added `animation.video.lora` and `WanVideoProvider` LoRA loading for the proper
+  **Wan 2.2 I2V-A14B + `styly-agents/Wan2-2-pixel-animate`** path (ComfyUI/GGUF; not yet
+  validated on 10 GB). The 5B backend is documented as experimental/motion-preview only.
+- Example gallery updated: removed the misleading Wan 5B GIFs; the banana walk shown is the
+  clean procedural fallback.
+

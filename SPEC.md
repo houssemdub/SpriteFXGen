@@ -36,18 +36,22 @@ Two backends sit behind `pipeline.animate_asset`:
 
 - **`procedural`** (default, CPU-only): silhouette-aware rig warping with nine tuned
   actions. Deterministic and byte-identical on every machine.
-- **`video`** (GPU, optional): **Wan 2.2 TI2V-5B**, Apache-2.0, run locally through
-  `diffusers` with sequential CPU offload to stay inside the 10 GB VRAM budget.
-  The still is nearest-neighbour upscaled onto a flat magenta key background, animated
-  at 480p with 4n+1 frames, then passed through `imaging/video.py`: key-out, shared-grid
-  pixelization, one global foot-pivot registration, speckle removal, loop-seam selection
-  and key-pose selection.
+- **`video`** (GPU, optional, experimental): **Wan 2.2 TI2V-5B**, Apache-2.0, run locally
+  through `diffusers` with sequential CPU offload. The still is nearest-neighbour upscaled
+  onto a flat magenta key background, animated at 480p with 4n+1 frames, then passed through
+  `imaging/video.py`: base-silhouette masking, dominant-colour palette locking, median
+  cleanup, one global foot-pivot registration, speckle removal, loop-seam selection and
+  key-pose selection.
+  - The 5B model re-renders the character and drifts after a few frames. A **fidelity gate**
+    compares the processed clip to the procedural idle reference and rejects it below
+    `animation.video.min_base_similarity` (default 0.65), falling back to procedural.
+  - Raw frames and per-frame hashes are stored under `assets/<id>/raw/<action>/`. `sfxg regen`
+    replays them (`backend=replay`) without a GPU.
+  - Production pixel-art animation is planned around **Wan 2.2 I2V-A14B** plus the
+    `styly-agents/Wan2-2-pixel-animate` LoRA (ComfyUI/GGUF); `animation.video.lora` is wired,
+    but that 14B path is not yet validated on the 10 GB budget.
 - Both backends share the larger action canvas (96×96 for a 64×64 still), the fixed
   foot pivot `(0.5, 0.78)`, per-action durations and events, and the same atlas tags.
-- Raw clip frames and hashes are stored under `assets/<id>/raw/<action>/`. `sfxg regen`
-  replays those frames (`backend=replay`) without touching the GPU. If the video model
-  or its weights are unavailable, the pipeline logs a warning and falls back to the
-  procedural backend for that action.
 - Pixelfx event layers may be configured under `animation.event_fx` (for example
   `{"hit": "impacts/hit-spark", "land": "impacts/heavy-landing"}`) and are composited
   onto video frames at the metadata event frame.

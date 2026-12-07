@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from .animator import LOOPING_ACTIONS
 from .normalize import get_bounding_box, k_centroid_downscale
@@ -32,6 +32,15 @@ class VideoResult:
     key_poses: tuple[int, ...]
     source_frames: int
     key_color: tuple[int, int, int] | None
+    stability: float = 1.0
+    stable_frames: int = 0
+    trimmed: bool = False
+    stability_scores: tuple[float, ...] = ()
+    base_similarity: float = 1.0
+
+
+class VideoQualityError(RuntimeError):
+    """Raised when the model clip drifts so far that no usable segment remains."""
 
 
 def _rgba(frame: Image.Image) -> Image.Image:
@@ -44,6 +53,28 @@ def _alpha(frame: Image.Image) -> np.ndarray:
 
 def no_frames(size: int, count: int) -> list[Image.Image]:
     return [Image.new("RGBA", (size, size), (0, 0, 0, 0)) for _ in range(count)]
+
+
+def dominant_palette(image: Image.Image, max_colors: int = 12) -> np.ndarray | None:
+    """The most common opaque colours of the base sprite (identity anchor)."""
+    arr = np.array(_rgba(image))
+    pixels = arr[arr[:, :, 3] > 0][:, :3]
+    if len(pixels) == 0:
+        return None
+    colors, counts = np.unique(pixels, axis=0, return_counts=True)
+    order = np.argsort(counts)[::-1][: max(1, max_colors)]
+    return colors[order]
+
+
+def _despill_magenta(arr: np.ndarray, mask: np.ndarray, strength: float = 0.5) -> np.ndarray:
+    """Remove magenta cast from foreground edges (red+blue in excess of green)."""
+    red = arr[:, :, 0].astype(np.int16)
+    green = arr[:, :, 1].astype(np.int16)
+    blue = arr[:, :, 2].astype(np.int16)
+    excess = np.maximum(0, np.minimum(red, blue) - green)
+    arr[:, :, 0] = np.where(mask, np.clip(red - excess * strength, 0, 255), arr[:, :, 0])
+    arr[:, :, 2] = np.where(mask, np.clip(blue - excess * strength, 0, 255), arr[:, :, 2])
+    return arr
 
 
 def key_out_background(
@@ -63,7 +94,37 @@ def key_out_background(
             keep = distance > tolerance
         else:
             keep = (distance > tolerance) & (arr[:, :, 3] > 0)
+        if tuple(key_color) == (255, 0, 255):
+            arr = _despill_magenta(arr, keep, strength=0.5)
         arr[~keep] = 0
+        out.append(Image.fromarray(arr, mode="RGBA"))
+    return out
+
+
+def lock_background(
+    frames: Sequence[Image.Image],
+    reference_frames: int = 3,
+    margin_ratio: float = 0.03,
+) -> list[Image.Image]:
+    """Lock a static foreground mask from the clean opening frames.
+
+    A locked-camera video has a stationary character; this removes the pink
+    background hallucinations that Wan produces after a few frames, while a
+    margin keeps the walk cycle inside the mask.
+    """
+    if not frames:
+        return []
+    reference = min(max(1, reference_frames), len(frames))
+    mask = np.zeros(_alpha(frames[0]).shape, dtype=bool)
+    for frame in frames[:reference]:
+        mask |= _alpha(frame)
+    margin = max(1, int(round(min(mask.shape) * margin_ratio)))
+    for _ in range(margin):
+        mask = _dilate(mask)
+    out: list[Image.Image] = []
+    for frame in frames:
+        arr = np.array(_rgba(frame))
+        arr[~mask] = 0
         out.append(Image.fromarray(arr, mode="RGBA"))
     return out
 
@@ -110,6 +171,153 @@ def pixelize_frames(
             small = snap_to_palette(small, palette_colors)
         out.append(small)
     return out
+
+
+def _label_components(mask: np.ndarray) -> tuple[np.ndarray, list[int]]:
+    """4-connected labels (0 = background) and component sizes."""
+    h, w = mask.shape
+    labels = np.zeros((h, w), dtype=np.int32)
+    sizes: list[int] = [0]
+    current = 0
+    for y in range(h):
+        for x in range(w):
+            if not mask[y, x] or labels[y, x]:
+                continue
+            current += 1
+            stack = [(y, x)]
+            labels[y, x] = current
+            size = 0
+            while stack:
+                cy, cx = stack.pop()
+                size += 1
+                for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    ny, nx = cy + dy, cx + dx
+                    if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not labels[ny, nx]:
+                        labels[ny, nx] = current
+                        stack.append((ny, nx))
+            sizes.append(size)
+    return labels, sizes
+
+
+def clean_alpha(frames: Sequence[Image.Image], keep_ratio: float = 0.02) -> list[Image.Image]:
+    """Remove background blobs; keep components close to the largest one."""
+    out: list[Image.Image] = []
+    for frame in frames:
+        arr = np.array(_rgba(frame))
+        mask = arr[:, :, 3] > 0
+        if not mask.any():
+            out.append(frame)
+            continue
+        labels, sizes = _label_components(mask)
+        largest = max(sizes[1:]) if len(sizes) > 1 else 0
+        keep = np.zeros_like(mask)
+        for label, size in enumerate(sizes[1:], start=1):
+            if size >= max(2, keep_ratio * largest):
+                keep |= labels == label
+        arr[~keep] = 0
+        out.append(Image.fromarray(arr, mode="RGBA"))
+    return out
+
+
+def stabilize_colors(
+    frames: Sequence[Image.Image],
+    reference_index: int = 0,
+) -> list[Image.Image]:
+    """Match each frame's colour mean/spread to the reference to reduce drift."""
+    if len(frames) < 2:
+        return list(frames)
+    reference = np.array(_rgba(frames[reference_index]))
+    ref_mask = reference[:, :, 3] > 0
+    if not ref_mask.any():
+        return list(frames)
+    ref_pixels = reference[ref_mask][:, :3].astype(np.float64)
+    ref_mean = ref_pixels.mean(axis=0)
+    ref_std = np.maximum(ref_pixels.std(axis=0), 1.0)
+
+    out: list[Image.Image] = []
+    for index, frame in enumerate(frames):
+        if index == reference_index:
+            out.append(frame)
+            continue
+        arr = np.array(_rgba(frame))
+        mask = arr[:, :, 3] > 0
+        if not mask.any():
+            out.append(frame)
+            continue
+        pixels = arr[mask][:, :3].astype(np.float64)
+        mean = pixels.mean(axis=0)
+        std = np.maximum(pixels.std(axis=0), 1.0)
+        corrected = (pixels - mean) * (ref_std / std) + ref_mean
+        arr[mask, :3] = np.clip(corrected, 0, 255).astype(np.uint8)
+        out.append(Image.fromarray(arr, mode="RGBA"))
+    return out
+
+
+def _color_hist(arr: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    pixels = arr[mask][:, :3].astype(np.int32) // 64
+    if len(pixels) == 0:
+        return np.zeros(64, dtype=np.float64)
+    indices = pixels[:, 0] * 16 + pixels[:, 1] * 4 + pixels[:, 2]
+    hist = np.bincount(indices, minlength=64).astype(np.float64)
+    total = hist.sum()
+    return hist / total if total else hist
+
+
+def frame_stability(a: Image.Image, b: Image.Image) -> float:
+    """0..1 similarity of silhouette, size, bbox and palette histogram."""
+    arr_a = np.array(_rgba(a))
+    arr_b = np.array(_rgba(b))
+    mask_a = arr_a[:, :, 3] > 0
+    mask_b = arr_b[:, :, 3] > 0
+    if not mask_a.any() or not mask_b.any():
+        return 0.0
+    union = np.logical_or(mask_a, mask_b).sum()
+    iou = float(np.logical_and(mask_a, mask_b).sum()) / float(union) if union else 0.0
+
+    area_a, area_b = int(mask_a.sum()), int(mask_b.sum())
+    area_ratio = min(area_a, area_b) / max(area_a, area_b)
+
+    def bbox(mask: np.ndarray) -> tuple[int, int]:
+        ys, xs = np.nonzero(mask)
+        return int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+
+    wa, ha = bbox(mask_a)
+    wb, hb = bbox(mask_b)
+    bbox_ratio = 0.5 * (min(wa, wb) / max(wa, wb) + min(ha, hb) / max(ha, hb))
+
+    hist_a = _color_hist(arr_a, mask_a)
+    hist_b = _color_hist(arr_b, mask_b)
+    hist_similarity = float(np.minimum(hist_a, hist_b).sum())
+    return round(0.4 * iou + 0.2 * area_ratio + 0.2 * bbox_ratio + 0.2 * hist_similarity, 4)
+
+
+def best_stable_segment(
+    frames: Sequence[Image.Image],
+    threshold: float = 0.58,
+    min_frames: int = 4,
+) -> tuple[tuple[int, int] | None, list[float]]:
+    """Longest contiguous run whose frames still resemble the first frame."""
+    if not frames:
+        return None, []
+    scores = [1.0] + [frame_stability(frames[0], frame) for frame in frames[1:]]
+    best: tuple[int, int] | None = None
+    start: int | None = None
+    for index, score in enumerate(scores):
+        if score >= threshold:
+            if start is None:
+                start = index
+        elif start is not None:
+            end = index - 1
+            if best is None or (end - start) > (best[1] - best[0]):
+                best = (start, end)
+            start = None
+    if start is not None:
+        end = len(scores) - 1
+        if best is None or (end - start) > (best[1] - best[0]):
+            best = (start, end)
+    if best is None or best[1] - best[0] + 1 < min_frames:
+        return None, scores
+    return best, scores
 
 
 def _ground_and_foot_x(mask: np.ndarray) -> tuple[int, float] | None:
@@ -223,7 +431,8 @@ def find_loop_segment(
     n = len(frames)
     if n < 2:
         return 0, max(0, n - 1), 0.0
-    minimum = min_frames if min_frames is not None else max(2, n // 2)
+    minimum = min_frames if min_frames is not None else max(4, n // 2)
+    minimum = max(1, minimum)
     best: tuple[float, int, int] | None = None
     for start in range(n):
         for end in range(start + minimum - 1, n):
@@ -274,19 +483,66 @@ def process_video(
     tolerance: float = 24.0,
     pivot: tuple[float, float] = (0.5, 0.88),
     loop: bool | None = None,
+    color_reference: Image.Image | None = None,
+    reference_image: Image.Image | None = None,
+    min_base_similarity: float = 0.0,
 ) -> VideoResult:
-    """Full video-to-sprite pipeline for one action clip."""
+    """Full video-to-sprite pipeline for one action clip.
+
+    ``color_reference`` supplies the base sprite's dominant colours (identity
+    anchor).  ``reference_image`` is the procedural idle frame on the same
+    canvas; the processed clip is rejected if it drifts too far from it.
+    """
     source_count = len(frames)
+    looping = action in LOOPING_ACTIONS if loop is None else loop
     keyed = key_out_background(frames, key_color=key_color, tolerance=tolerance) if key_color else list(frames)
-    small = pixelize_frames(keyed, target_size=target_size, palette_colors=palette_colors)
+    keyed = lock_background(
+        keyed,
+        reference_frames=1,
+        margin_ratio=0.01 if looping else 0.08,
+    )
+    keyed = [frame.filter(ImageFilter.MedianFilter(3)) for frame in keyed]
+    keyed = stabilize_colors(keyed)
+
+    palette = dominant_palette(color_reference, max_colors=12) if color_reference is not None else palette_colors
+    small = pixelize_frames(keyed, target_size=target_size, palette_colors=palette)
+    small = [frame.filter(ImageFilter.MedianFilter(3)) for frame in small]
+    if palette is not None:
+        small = [snap_to_palette(frame, palette) for frame in small]
+    small = clean_alpha(small)
     registered, _offset = register_frames(small, pivot=pivot)
     cleaned = remove_flicker(registered)
 
-    looping = action in LOOPING_ACTIONS if loop is None else loop
+    base_similarity = 1.0
+    if reference_image is not None:
+        reference = _rgba(reference_image)
+        if reference.size != (target_size, target_size):
+            reference = reference.resize((target_size, target_size), Image.Resampling.NEAREST)
+        base_similarity = float(np.mean([frame_stability(reference, frame) for frame in cleaned[:3]]))
+        if base_similarity < min_base_similarity:
+            raise VideoQualityError(
+                f"{action}: clip re-renders the character too far from the base "
+                f"(similarity {base_similarity:.2f} < {min_base_similarity:.2f})"
+            )
+
+    stability = 1.0
+    stable_scores: list[float] = []
+    trimmed = False
+    if looping and len(cleaned) >= 3:
+        segment, stable_scores = best_stable_segment(cleaned, threshold=0.58, min_frames=3)
+        if segment is None:
+            raise VideoQualityError(f"{action}: model clip drifted before a usable loop could be found")
+        start, end = segment
+        trimmed = start > 0 or end < len(cleaned) - 1
+        cleaned = cleaned[start : end + 1]
+        stability = float(np.mean(stable_scores[start : end + 1]))
+
     seam = 0.0
     if looping and len(cleaned) >= 2:
         start, end, seam = find_loop_segment(cleaned)
         cleaned = cleaned[start : end + 1]
+        if len(cleaned) < 4:
+            raise VideoQualityError(f"{action}: only {len(cleaned)} stable frames; need at least 4 for a loop")
 
     return VideoResult(
         frames=cleaned,
@@ -298,6 +554,11 @@ def process_video(
         key_poses=select_key_poses(cleaned, action),
         source_frames=source_count,
         key_color=key_color,
+        stability=round(stability, 4),
+        stable_frames=len(cleaned),
+        trimmed=trimmed,
+        stability_scores=tuple(stable_scores),
+        base_similarity=round(base_similarity, 4),
     )
 
 

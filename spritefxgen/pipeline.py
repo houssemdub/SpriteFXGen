@@ -30,7 +30,7 @@ from .imaging.normalize import normalize_sprite
 from .imaging.packer import FrameInput, pack_atlas
 from .imaging.palette import palette_hash, parse_palette
 from .imaging.quality import rank_variants, score_variants
-from .imaging.video import VideoResult, process_video
+from .imaging.video import VideoQualityError, VideoResult, process_video
 from .providers.base import AssetSpec, GeneratedImage, Provider
 from .providers.captions import expand_caption
 from .providers.fake import FakeProvider
@@ -475,6 +475,7 @@ def animate_asset(
     target_actions = actions or list(ALL_ACTIONS)
     hint = infer_archetype_hint(f"{asset.name} {asset.meta.get('prompt', '')}")
     canvas_size = action_canvas_size(max(base_img.width, base_img.height))
+    reference_image: Image.Image | None = None
 
     cfg = ws.load()
     animation_cfg = cfg.get("animation") or {}
@@ -483,6 +484,15 @@ def animate_asset(
         conn.close()
         raise ValueError(f"unknown animation backend: {chosen_backend}")
     base_seed = int(seed if seed is not None else asset.meta.get("seed", 0))
+    if chosen_backend in ("video", "replay"):
+        reference_image = generate_action_suite(
+            base_img,
+            actions=["idle"],
+            palette_colors=pal_arr,
+            archetype_hint=hint,
+            canvas_size=canvas_size,
+            pivot=ACTION_CANVAS_PIVOT,
+        )["idle"][0]
     provider = None
     provider_meta: dict[str, Any] = {}
     if chosen_backend in ("video", "replay") and video_provider != "none":
@@ -505,24 +515,58 @@ def animate_asset(
 
             if chosen_backend == "video" and provider is not None:
                 try:
-                    clip = provider.generate_clip(base_img, act_name, seed=base_seed + index)
+                    video_cfg = dict(animation_cfg.get("video") or {})
+                    frame_setting = "loop_frames" if spec.loop else "oneshot_frames"
+                    num_frames = int(video_cfg.get(frame_setting, 9 if spec.loop else 25))
+                    candidates = max(1, int(video_cfg.get("candidates", 1)))
+                    min_similarity = float(video_cfg.get("min_base_similarity", 0.65)) if spec.loop else 0.0
+                    best: tuple[VideoResult, list[Image.Image], int] | None = None
+                    for candidate in range(candidates):
+                        candidate_seed = base_seed + index + candidate * 100_003
+                        clip = provider.generate_clip(
+                            base_img,
+                            act_name,
+                            seed=candidate_seed,
+                            num_frames=num_frames,
+                        )
+                        try:
+                            result = process_video(
+                                clip,
+                                act_name,
+                                target_size=canvas_size,
+                                palette_colors=palette_colors,
+                                key_color=KEY_COLOR,
+                                pivot=ACTION_CANVAS_PIVOT,
+                                loop=spec.loop,
+                                color_reference=base_img,
+                                reference_image=reference_image,
+                                min_base_similarity=min_similarity,
+                            )
+                        except VideoQualityError as exc:
+                            logger.warning("video candidate %s rejected for %s/%s: %s", candidate, aid, act_name, exc)
+                            continue
+                        if best is None or result.stability > best[0].stability:
+                            best = (result, clip, candidate_seed)
+                    if best is None:
+                        raise VideoQualityError(f"all {candidates} video candidates drifted for {act_name}")
+                    video_result, clip, used_seed = best
                     raw_entry = _save_raw_clip(
                         asset_dir,
                         act_name,
                         clip,
                         provider_meta,
-                        dict(animation_cfg.get("video") or {}),
+                        {
+                            **video_cfg,
+                            "seed": used_seed,
+                            "num_frames": num_frames,
+                            "candidates": candidates,
+                            "target_size": canvas_size,
+                            "pivot": list(ACTION_CANVAS_PIVOT),
+                            "key_color": list(KEY_COLOR),
+                            "min_base_similarity": min_similarity,
+                        },
                     )
                     raw_clips[act_name] = raw_entry
-                    video_result = process_video(
-                        clip,
-                        act_name,
-                        target_size=canvas_size,
-                        palette_colors=palette_colors,
-                        key_color=KEY_COLOR,
-                        pivot=ACTION_CANVAS_PIVOT,
-                        loop=spec.loop,
-                    )
                     frames = video_result.frames
                     backend_used = "video"
                 except (RuntimeError, ValueError, OSError, ImportError) as exc:
@@ -531,18 +575,25 @@ def animate_asset(
             elif chosen_backend == "replay" and raw_entry:
                 try:
                     clip = _load_raw_clip(asset_dir, raw_entry)
+                    replay_settings = raw_entry.get("settings", {})
+                    replay_pivot = tuple(replay_settings.get("pivot", ACTION_CANVAS_PIVOT))
+                    replay_key = tuple(replay_settings.get("key_color", KEY_COLOR))
+                    replay_similarity = float(replay_settings.get("min_base_similarity", 0.65)) if spec.loop else 0.0
                     video_result = process_video(
                         clip,
                         act_name,
-                        target_size=canvas_size,
+                        target_size=int(replay_settings.get("target_size", canvas_size)),
                         palette_colors=palette_colors,
-                        key_color=KEY_COLOR,
-                        pivot=ACTION_CANVAS_PIVOT,
+                        key_color=replay_key,
+                        pivot=(float(replay_pivot[0]), float(replay_pivot[1])),
                         loop=spec.loop,
+                        color_reference=base_img,
+                        reference_image=reference_image,
+                        min_base_similarity=replay_similarity,
                     )
                     frames = video_result.frames
                     backend_used = "video"
-                except (OSError, ValueError) as exc:
+                except (OSError, ValueError, VideoQualityError) as exc:
                     logger.warning("raw clip replay failed for %s/%s: %s", aid, act_name, exc)
                     frames = None
 
@@ -614,6 +665,11 @@ def animate_asset(
                         "pivot": list(video_result.pivot),
                         "source_fps": float(provider_meta.get("fps", 24)),
                         "timing": "video",
+                        "stability": video_result.stability,
+                        "stable_frames": video_result.stable_frames,
+                        "trimmed": video_result.trimmed,
+                        "stability_scores": list(video_result.stability_scores),
+                        "base_similarity": video_result.base_similarity,
                     }
                 )
                 if raw_entry:

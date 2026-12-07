@@ -41,8 +41,9 @@ ACTION_PROMPTS: dict[str, str] = {
 }
 
 NEGATIVE_PROMPT = (
-    "blurry, text, watermark, letters, scenery, background objects, camera movement, zoom, "
-    "pan, extra limbs, missing limbs, deformed, changing colours, flickering"
+    "morphing, melting, dissolving, rotation, turning around, changing shape, changing colours, "
+    "colour bleeding, background objects, shadows, floor, extra limbs, extra legs, extra arms, "
+    "duplicated limbs, blur, noise, flicker, purple fringes, pink fringes, text, watermark, letters"
 )
 
 
@@ -96,6 +97,13 @@ class WanVideoProvider:
         for method in ("enable_vae_slicing", "enable_vae_tiling"):
             if hasattr(pipe, method):
                 getattr(pipe, method)()
+        lora = str(self.settings.get("lora") or "")
+        if lora:
+            lora_path = Path(lora)
+            if not lora_path.is_absolute():
+                lora_path = self.ws.repo_root / lora_path
+            logger.info("loading video LoRA from %s", lora_path)
+            pipe.load_lora_weights(str(lora_path))
         self._pipe = pipe
         return pipe
 
@@ -127,14 +135,17 @@ class WanVideoProvider:
         num_frames = int(num_frames or self.settings.get("frames", 49))
         # Wan expects 4n+1 frames.
         num_frames = max(5, ((num_frames - 1) // 4) * 4 + 1)
-        steps = int(steps or self.settings.get("steps", 20))
-        guidance = float(self.settings.get("guidance", 5.0))
+        steps = int(steps or self.settings.get("steps", 30))
+        guidance = float(self.settings.get("guidance", 1.0))
 
         image = self._input_image(base_img, width, height)
         prompt = (
-            f"A single game character shown from the side, facing to the right, {ACTION_PROMPTS.get(action, action)}. "
-            "Locked side camera, no zoom, plain flat magenta background, the whole body visible with margin, "
-            "crisp solid colours, consistent shape and colours in every frame."
+            f"A single game character on a plain flat pure magenta background, {ACTION_PROMPTS.get(action, action)}. "
+            "Keep the character facing exactly the same direction as the reference image; do not rotate or turn. "
+            "Keep exactly the same design, silhouette, proportions, colours, sunglasses, sword and facial features "
+            "in every frame. Only the legs and arms move in a small natural cycle. "
+            "Locked camera, no zoom, no pan, no shadows, no floor, no background details, crisp solid colours, "
+            "the whole body visible with a clear margin on every side."
         )
         generator = torch.Generator(device="cpu").manual_seed(int(seed))
         with _GPU_LOCK:
@@ -161,10 +172,11 @@ class WanVideoProvider:
             "width": int(self.settings.get("width", 480)),
             "height": int(self.settings.get("height", 480)),
             "frames": int(self.settings.get("frames", 49)),
-            "steps": int(self.settings.get("steps", 20)),
-            "guidance": float(self.settings.get("guidance", 5.0)),
+            "steps": int(self.settings.get("steps", 30)),
+            "guidance": float(self.settings.get("guidance", 1.0)),
             "offload": str(self.settings.get("offload", "sequential")),
             "fps": 24,
+            "lora": str(self.settings.get("lora") or ""),
         }
 
     def unload(self) -> None:

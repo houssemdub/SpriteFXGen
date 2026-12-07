@@ -414,31 +414,43 @@ After normalization, `score_variants` scores each generated variant on canvas co
 
 ---
 
-## Video Animation Backend (Wan 2.2)
+## Video Animation Backend (Wan 2.2, experimental)
 
-`pipeline.animate_asset(..., backend="video")` replaces procedural frames with a local
+`pipeline.animate_asset(..., backend="video")` can replace procedural frames with a local
 **Wan 2.2 TI2V-5B** clip (Apache 2.0). The still is nearest-neighbour upscaled onto a flat
 magenta key background, animated at 480p with 4n+1 frames, then processed by
 `spritefxgen/imaging/video.py`:
 
-1. `key_out_background` removes the flat key colour.
-2. `pixelize_frames` crops every frame to one shared square and downsamples on one grid with
-   `k_centroid_downscale`, then locks the master palette.
-3. `register_frames` applies a single global offset so the median foot pivot lands on
+1. `key_out_background` removes the flat key colour and despills magenta edges.
+2. `lock_background` applies a static silhouette mask from the clean first frame so the
+   pink/purple background streaks Wan hallucinates after ~3 frames cannot leak into the sprite.
+3. `stabilize_colors` matches each frame's colour statistics to frame 0.
+4. `pixelize_frames` crops every frame to one shared square, median-filters, downsamples on
+   one grid with `k_centroid_downscale`, and locks to the base sprite's dominant colours.
+5. `register_frames` applies a single global offset so the median foot pivot lands on
    `(0.5, 0.78)` while preserving intended vertical motion.
-4. `remove_flicker` drops isolated single-frame speckles.
-5. `find_loop_segment` picks the contiguous segment with the smallest seam.
-6. `select_key_poses` returns contacts/passings for locomotion and anticipation/strike/
-   impact/recovery for attacks.
+6. `best_stable_segment` / `remove_flicker` / `find_loop_segment` trim drift, drop speckles
+   and pick the smallest seam; `select_key_poses` returns contacts/passings for locomotion
+   and anticipation/strike/impact/recovery for attacks.
+7. A **fidelity gate** compares the result to the procedural idle frame on the same canvas.
+   Clips below `animation.video.min_base_similarity` (default 0.65) are rejected and the
+   action falls back to procedural.
+
+The 5B model is a motion preview, not a pixel-faithful sprite source: it re-renders the
+character into a smooth 3D look and drifts over time. Production pixel-art animation should
+use **Wan 2.2 I2V-A14B + the `styly-agents/Wan2-2-pixel-animate` LoRA** through
+ComfyUI/GGUF. `animation.video.lora` is wired into the provider; the 14B path is not yet
+validated on the 10 GB budget.
 
 Raw frames and per-frame hashes live in `assets/<id>/raw/<action>/clip.json`. Regen uses
 `backend="replay"` to rebuild those frames without a GPU. If the model is unavailable or a
-clip fails, the action falls back to the procedural backend and the fallback is recorded in
+clip fails the gate, the action falls back to procedural and the fallback is recorded in
 `meta.actions.<action>.backend`.
 
-Measured on an RTX 3080 (10 GB budget): 480×480, 49 frames, 20 steps, **6.88 GB peak VRAM**,
-69 s load + 188 s generation. `animation.event_fx` can map event names to pixelfx effects
-(for example `{"hit": "impacts/hit-spark"}`), composited at the event frame.
+Measured Wan 5B experiment on an RTX 3080 (10 GB budget): 480×480, 49 frames, 20 steps,
+**6.88 GB peak VRAM**, 69 s load + 188 s generation. `animation.event_fx` can map event
+names to pixelfx effects (for example `{"hit": "impacts/hit-spark"}`), composited at the
+event frame.
 
 ---
 

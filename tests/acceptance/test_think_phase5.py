@@ -112,8 +112,8 @@ def test_key_pose_selection():
 
 def test_process_video_is_deterministic():
     clip = make_clip()
-    first = process_video(clip, "walk", target_size=32, palette_colors=PALETTE, key_color=KEY)
-    second = process_video(clip, "walk", target_size=32, palette_colors=PALETTE, key_color=KEY)
+    first = process_video(clip, "walk", target_size=32, palette_colors=PALETTE, key_color=KEY, loop=False)
+    second = process_video(clip, "walk", target_size=32, palette_colors=PALETTE, key_color=KEY, loop=False)
     assert [f.tobytes() for f in first.frames] == [f.tobytes() for f in second.frames]
     assert first.key_poses == second.key_poses
     assert first.seam_difference == second.seam_difference

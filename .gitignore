@@ -22,3 +22,6 @@ outputs/
 experiments/wan_spike/probe/
 experiments/wan_spike/walk/
 experiments/wan_spike/banana_walk_hashes.json
+
+# Wan spike output directories (script is kept)
+experiments/wan_spike/*/
