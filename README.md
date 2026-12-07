@@ -23,25 +23,25 @@ override it with `sfxg select <id> --variant N`. Full outputs live in the gitign
 | <img src="docs/examples/banana-knight.png" width="720" alt="Banana Knight — four generated variants"> |
 | Humanoid rig · `rdflow` · procedural idle/attack + **Wan video walk** |
 
-| Humanoid rig · `rdflow` · **Wan 2.2 A14B + pixel-animate LoRA walk + attack** |
+| Humanoid rig · `rdflow` · **rigid Wan-motion walk + procedural attack** |
 
 ### Animation Backends
 
-The default **procedural** backend is CPU-only and deterministic: it silhouette-rigs the
-still into nine states and keeps every frame palette-locked. The production AI path is now
-**Wan 2.2 I2V-A14B** + the **`Wan2-2-pixel-animate` LoRA**, run locally through ComfyUI
-portable (`sfxg animate <id> --actions walk --backend video --video-provider comfyui`).
-The graph uses the Q3_K_M GGUF expert pair, lightx2v 4-step LoRAs, DDIM, CFG 1.1 and shift 5.0.
-It preserves the character's pixel-art design: the banana knight's 45 raw frames reduce to a
-**27-frame** palette-locked 96×96 loop (similarity 0.622, stability 0.879, seam 0.018), and
-the same path generated a 45-frame attack (similarity 0.742).
+The default **procedural** backend is CPU-only and deterministic. The AI path is now
+**Wan 2.2 I2V-A14B + `Wan2-2-pixel-animate`** (ComfyUI portable) used as a **motion
+reference**, not as the final texture. `motion_mode="rigid"` measures the clip's leg/body
+motion and drives the **original base sprite** with rigid pastes: the output keeps the exact
+sprite pixels, palette and hard pixel grid (banana walk: 45 raw frames → **37-frame** 96×96
+loop, similarity **0.934**, stability 0.953, seam 0.011). One-shots (attack, jump, hurt,
+death) stay procedural because their pose changes cannot be expressed by a rigid puppet.
+The LoRA's raw re-render mode is still available (`motion_mode="render"`), but it changes
+proportions and colours, so it is not the default.
 
-The older **Wan 2.2 TI2V-5B** backend remains experimental and is fidelity-gated; drifting
-clips are rejected and the action falls back to procedural.
+The older **Wan 2.2 TI2V-5B** backend remains experimental and fidelity-gated.
 
-| Banana Knight — Wan pixel walk | Banana Knight — attack | Crystal Slime — walk |
+| Banana Knight — rigid AI-motion walk | Banana Knight — procedural attack | Crystal Slime — walk |
 |:---:|:---:|:---:|
-| <img src="docs/examples/banana-knight-walk-wan.gif" width="160" alt="Banana Knight Wan 2.2 A14B pixel walk"> | <img src="docs/examples/banana-knight-attack.gif" width="160" alt="Banana Knight attack"> | <img src="docs/examples/crystal-slime-walk.gif" width="160" alt="Crystal Slime walk"> |
+| <img src="docs/examples/banana-knight-walk-wan.gif" width="160" alt="Banana Knight rigid Wan-motion walk with exact sprite colours"> | <img src="docs/examples/banana-knight-attack.gif" width="160" alt="Banana Knight procedural attack"> | <img src="docs/examples/crystal-slime-walk.gif" width="160" alt="Crystal Slime walk"> |
 
 Measured on the RTX 3080: 832×480, 45 frames, 4 steps, **~157 s generation** after model load,
 peak **~12 GB VRAM** with ComfyUI `--lowvram`. A strict 10 GB budget needs Q2_K quants or
@@ -106,7 +106,7 @@ All project milestones defined in `SPEC.md` are completed, tested, and tagged in
 ## Key Features
 
 - **Diffusion Sprites:** RD Flow 64 integration generating 64×64 pixel art sprites with palette locking and deterministic seeds. Character generation defaults to RD Flow's native 64px.
-- **Dual Animation Backends:** A silhouette-aware procedural auto-rig (CPU, deterministic) and a production local **Wan 2.2 I2V-A14B + `Wan2-2-pixel-animate` LoRA** backend through ComfyUI/GGUF. The A14B path preserves pixel-art identity (45 raw frames → 27-frame loop at similarity 0.622); the 5B TI2V path remains experimental and fidelity-gated.
+- **Dual Animation Backends:** A silhouette-aware procedural auto-rig (CPU, deterministic) and a local **Wan 2.2 I2V-A14B + `Wan2-2-pixel-animate`** motion-reference backend through ComfyUI/GGUF. The default video mode is **rigid transfer**: the AI clip drives the original base sprite's legs/body, preserving exact pixels and palette (banana walk similarity 0.934). One-shots stay procedural; the 5B TI2V path remains experimental and fidelity-gated.
 - **Larger Action Canvas:** Actions render on a shared 96×96 canvas for a 64px still, with one fixed foot pivot, so jumps, lunges and weapon arcs have room and atlas pivots stay stable.
 - **Video-to-Pixel Refiner:** Pure functions key out the background, pixelize every frame on one grid, palette-lock, stabilize the foot pivot, remove single-frame speckle, pick a clean loop seam and select key poses.
 - **Side-View Quality Scoring:** Symmetry is dropped for side-view characters; separated legs, visible feet and silhouette cleanliness pick the hero variant. The top three candidates are stored and can be chosen in the dashboard.

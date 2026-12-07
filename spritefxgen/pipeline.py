@@ -499,6 +499,8 @@ def animate_asset(
         if chosen_backend == "video":
             provider = get_video_provider(video_provider, ws)
             provider_meta = provider.metadata()
+    provider_name = getattr(provider, "name", "procedural") if provider is not None else "procedural"
+    character_size = max(base_img.width, base_img.height) if provider_name == "comfyui" else canvas_size
 
     actions_meta = dict(asset.meta.get("actions", {}))
     raw_clips = dict(asset.meta.get("raw_clips", {}))
@@ -512,10 +514,18 @@ def animate_asset(
             video_result: VideoResult | None = None
             backend_used = "procedural"
             raw_entry = raw_clips.get(act_name)
+            action_video_cfg = dict(animation_cfg.get("video") or {})
+            comfy_cfg = action_video_cfg.get("comfyui") or {}
+            motion_setting = str(comfy_cfg.get("motion_mode", "rigid_loops"))
+            motion_mode = "rigid" if spec.loop and motion_setting in ("rigid", "rigid_loops") else "render"
+            # Rigid transfer uses the AI clip only as a motion reference and keeps
+            # the base sprite's exact pixels. One-shots need pose changes that a
+            # rigid puppet cannot express, so they stay procedural for colour fidelity.
+            video_for_action = spec.loop or motion_setting != "rigid_loops"
 
-            if chosen_backend == "video" and provider is not None:
+            if chosen_backend == "video" and provider is not None and video_for_action:
                 try:
-                    video_cfg = dict(animation_cfg.get("video") or {})
+                    video_cfg = action_video_cfg
                     frame_setting = "loop_frames" if spec.loop else "oneshot_frames"
                     if getattr(provider, "name", "") == "comfyui":
                         num_frames = int((video_cfg.get("comfyui") or {}).get("length", 45))
@@ -536,7 +546,9 @@ def animate_asset(
                             result = process_video(
                                 clip,
                                 act_name,
-                                target_size=canvas_size,
+                                target_size=character_size,
+                                character_size=character_size,
+                                canvas_size=canvas_size,
                                 palette_colors=palette_colors,
                                 key_color=KEY_COLOR,
                                 pivot=ACTION_CANVAS_PIVOT,
@@ -544,6 +556,9 @@ def animate_asset(
                                 color_reference=base_img,
                                 reference_image=reference_image,
                                 min_base_similarity=min_similarity,
+                                color_stabilize=provider_name != "comfyui",
+                                median_cleanup=provider_name != "comfyui",
+                                motion_mode=motion_mode,
                             )
                         except VideoQualityError as exc:
                             logger.warning("video candidate %s rejected for %s/%s: %s", candidate, aid, act_name, exc)
@@ -563,10 +578,15 @@ def animate_asset(
                             "seed": used_seed,
                             "num_frames": num_frames,
                             "candidates": candidates,
-                            "target_size": canvas_size,
+                            "target_size": character_size,
+                            "character_size": character_size,
+                            "canvas_size": canvas_size,
                             "pivot": list(ACTION_CANVAS_PIVOT),
                             "key_color": list(KEY_COLOR),
                             "min_base_similarity": min_similarity,
+                            "color_stabilize": provider_name != "comfyui",
+                            "median_cleanup": provider_name != "comfyui",
+                            "motion_mode": motion_mode,
                         },
                     )
                     raw_clips[act_name] = raw_entry
@@ -575,17 +595,23 @@ def animate_asset(
                 except (RuntimeError, ValueError, OSError, ImportError) as exc:
                     logger.warning("video backend failed for %s/%s: %s", aid, act_name, exc)
                     frames = None
-            elif chosen_backend == "replay" and raw_entry:
+            elif chosen_backend == "replay" and raw_entry and video_for_action:
                 try:
                     clip = _load_raw_clip(asset_dir, raw_entry)
                     replay_settings = raw_entry.get("settings", {})
                     replay_pivot = tuple(replay_settings.get("pivot", ACTION_CANVAS_PIVOT))
                     replay_key = tuple(replay_settings.get("key_color", KEY_COLOR))
                     replay_similarity = float(replay_settings.get("min_base_similarity", 0.60)) if spec.loop else 0.0
+                    replay_character = int(
+                        replay_settings.get("character_size", replay_settings.get("target_size", canvas_size))
+                    )
+                    replay_canvas = int(replay_settings.get("canvas_size", canvas_size))
                     video_result = process_video(
                         clip,
                         act_name,
-                        target_size=int(replay_settings.get("target_size", canvas_size)),
+                        target_size=replay_character,
+                        character_size=replay_character,
+                        canvas_size=replay_canvas,
                         palette_colors=palette_colors,
                         key_color=replay_key,
                         pivot=(float(replay_pivot[0]), float(replay_pivot[1])),
@@ -593,6 +619,9 @@ def animate_asset(
                         color_reference=base_img,
                         reference_image=reference_image,
                         min_base_similarity=replay_similarity,
+                        color_stabilize=bool(replay_settings.get("color_stabilize", True)),
+                        median_cleanup=bool(replay_settings.get("median_cleanup", True)),
+                        motion_mode=str(replay_settings.get("motion_mode", motion_mode)),
                     )
                     frames = video_result.frames
                     backend_used = "video"
@@ -609,7 +638,11 @@ def animate_asset(
                     canvas_size=canvas_size,
                     pivot=ACTION_CANVAS_PIVOT,
                 )[act_name]
-                backend_used = "procedural-fallback" if chosen_backend == "video" else "procedural"
+                backend_used = (
+                    "procedural-fallback"
+                    if chosen_backend == "video" and video_for_action and provider is not None
+                    else "procedural"
+                )
 
             events = animation_events(act_name, len(frames))
             event_fx = dict(animation_cfg.get("event_fx") or {})
@@ -673,6 +706,7 @@ def animate_asset(
                         "trimmed": video_result.trimmed,
                         "stability_scores": list(video_result.stability_scores),
                         "base_similarity": video_result.base_similarity,
+                        "motion_mode": motion_mode,
                     }
                 )
                 if raw_entry:
@@ -690,7 +724,7 @@ def animate_asset(
     meta = asset.meta
     meta["actions"] = actions_meta
     meta["animation_fps"] = fps
-    used_video = any(actions_meta.get(name, {}).get("backend") == "video" for name in target_actions)
+    used_video = any(info.get("backend") == "video" for info in actions_meta.values())
     if used_video:
         meta["animation_backend"] = "video"
     elif chosen_backend == "video":

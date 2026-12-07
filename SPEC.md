@@ -41,13 +41,20 @@ Two backends sit behind `pipeline.animate_asset`:
     `styly-agents/Wan2-2-pixel-animate` LoRA, run in ComfyUI portable with PainterI2V.
     832×480, 45 frames, 4 steps, DDIM, CFG 1.1, shift 5.0, motion amplitude 1.15.
     Measured on the RTX 3080: ~157 s generation after model load, peak ~12 GB with
-    `--lowvram`; 45 raw frames → 27 stable, palette-locked 96×96 frames (similarity 0.622,
-    stability 0.879, seam 0.018). A strict 10 GB budget needs Q2_K or `--novram`.
+    `--lowvram`. A strict 10 GB budget needs Q2_K or `--novram`.
+  - **Default `motion_mode="rigid_loops"`:** the AI clip is a **motion reference** only.
+    Rigid pastes drive the original base sprite's legs/body, preserving exact pixels,
+    palette and hard pixel grid. Banana walk: 45 raw frames → **37-frame 96×96 loop**,
+    similarity **0.934**, stability 0.953, seam 0.011. One-shots (attack/jump/hurt/death)
+    stay procedural because a rigid puppet cannot express their pose changes.
+    `motion_mode="render"` uses the LoRA's re-rendered frames instead (available, but it
+    changes proportions/colours).
   - **`wan` (experimental):** Wan 2.2 TI2V-5B via diffusers with sequential offload.
     It re-renders the character and drifts; it is a motion preview only.
-  - Both providers feed `imaging/video.py`: base-silhouette masking, dominant-colour palette
+  - Render mode feeds `imaging/video.py`: base-silhouette masking, dominant-colour palette
     locking, median cleanup, one global foot-pivot registration, speckle removal, loop-seam
-    selection and key-pose selection.
+    selection and key-pose selection. Rigid mode uses `rigid_motion_frames()` for the
+    base-texture transfer.
   - A **fidelity gate** compares the processed clip's bbox-normalized appearance to the
     procedural idle reference. Clips below `animation.video.min_base_similarity` (default
     0.60) are rejected and the action falls back to procedural.

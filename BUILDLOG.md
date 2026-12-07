@@ -418,3 +418,23 @@ Results on the RTX 3080:
   fallback knobs for a 10 GB card. The 5B provider remains experimental/fidelity-gated.
 - Example gallery now shows the real A14B pixel walk and the Wan walk filmstrip.
 
+### Phase 4c — exact-colour rigid motion transfer (2026-12-07)
+The A14B pixel-LoRA output still re-rendered the character's proportions and introduced a
+green/cream rim, so the final walk did not match the sprite palette even after full-palette
+snapping. Tests of pixel re-rendering, optical-flow warping and rigid transfers showed:
+- Direct optical flow tears the legs (the model's own deformation is noisy).
+- Rigid per-region transfer preserves the base sprite exactly while still using the video's
+  leg/body motion.
+
+Implemented `rigid_motion_frames()` and `motion_mode="rigid_loops"`:
+- The AI clip is now only a **motion reference**; the base sprite's pixels/colours are pasted
+  as rigid leg/upper-body regions with a motion gain (leg x 4×, leg y 1.2×, body y 1×).
+- Default policy: loops use rigid transfer; one-shots (attack/jump/hurt/death) stay procedural
+  because a rigid puppet cannot express their pose changes.
+- Banana walk result: 45 raw frames → **37-frame 96×96 loop**, similarity **0.934**, stability
+  0.9525, seam 0.011, palette-locked and visually identical to the base sprite.
+- The earlier 27-frame/0.622 render-mode result is retained only as an experimental
+  `motion_mode="render"` path.
+- `sfxg regen` replay remains deterministic; the walk raw clip is the motion anchor.
+- README/DOCS/SPEC updated with the rigid mode and exact-colour examples.
+

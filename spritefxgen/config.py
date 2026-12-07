@@ -110,6 +110,7 @@ def default_config() -> dict:
                     "shift": 5.0,
                     "sampler": "ddim",
                     "scheduler": "simple",
+                    "motion_mode": "rigid_loops",
                 },
                 "width": 480,
                 "height": 480,

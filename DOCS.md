@@ -440,9 +440,13 @@ magenta key background, animated at 480p with 4n+1 frames, then processed by
 **Production provider (`comfyui`):** Wan 2.2 I2V-A14B Q3_K_M GGUF + lightx2v 4-step LoRAs +
 `styly-agents/Wan2-2-pixel-animate`, run through ComfyUI portable and the PainterI2V node.
 832×480, 45 frames, 4 steps, DDIM, CFG 1.1, shift 5.0, motion amplitude 1.15. Measured on an
-RTX 3080: **~157 s generation** after model load, **~12 GB peak VRAM** with `--lowvram`;
-45 raw frames → **27 stable 96×96 frames** (similarity 0.622, stability 0.879, seam 0.018).
-The provider starts/stops ComfyUI, polls `/history`, and calls `/free` so RD Flow can load.
+RTX 3080: **~157 s generation** after model load, **~12 GB peak VRAM** with `--lowvram`.
+The default `motion_mode="rigid_loops"` uses the clip as a **motion reference** and rigidly
+drives the original base sprite, preserving exact pixels/palette: banana walk 45 raw frames →
+**37-frame 96×96 loop**, similarity **0.934**, stability 0.953, seam 0.011. One-shots stay
+procedural. `motion_mode="render"` uses the LoRA frames directly, but it changes proportions
+and colours. The provider starts/stops ComfyUI, polls `/history`, and calls `/free` so RD Flow
+can load.
 
 **Experimental provider (`wan`):** Wan 2.2 TI2V-5B via diffusers. It re-renders the character
 into a smooth 3D look and drifts; measured 480×480, 49 frames, 20 steps, 6.88 GB peak VRAM,

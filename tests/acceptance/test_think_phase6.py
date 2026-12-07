@@ -54,10 +54,11 @@ def test_video_backend_writes_clips_metadata_and_frames(tmp_path: Path, monkeypa
     )
     meta = asset.meta
     assert meta["animation_backend"] == "video"
-    assert set(meta["raw_clips"]) == {"idle", "walk", "attack"}
+    assert set(meta["raw_clips"]) == {"idle", "walk"}
+    assert meta["actions"]["attack"]["backend"] == "procedural"
 
     asset_dir = ws.resolve("assets", "wan-fox")
-    for act in ("idle", "walk", "attack"):
+    for act in ("idle", "walk"):
         info = meta["actions"][act]
         assert info["backend"] == "video"
         assert info["timing"] == "video"

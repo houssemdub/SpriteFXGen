@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image, ImageFilter
 
-from .animator import LOOPING_ACTIONS
+from .animator import LOOPING_ACTIONS, analyze_sprite
 from .normalize import get_bounding_box, k_centroid_downscale
 from .palette import parse_palette, snap_to_palette
 
@@ -37,6 +37,8 @@ class VideoResult:
     trimmed: bool = False
     stability_scores: tuple[float, ...] = ()
     base_similarity: float = 1.0
+    character_size: int = 0
+    canvas_size: int = 0
 
 
 class VideoQualityError(RuntimeError):
@@ -95,10 +97,30 @@ def key_out_background(
         else:
             keep = (distance > tolerance) & (arr[:, :, 3] > 0)
         if tuple(key_color) == (255, 0, 255):
+            # The VAE leaves pink/magenta noise far from the exact key colour.
+            # Reject the whole magenta hue family, not only RGB-close pixels.
+            red = rgb[:, :, 0]
+            green = rgb[:, :, 1]
+            blue = rgb[:, :, 2]
+            magenta_like = (red > green + 40) & (blue > green + 40)
+            keep &= ~magenta_like
             arr = _despill_magenta(arr, keep, strength=0.5)
         arr[~keep] = 0
         out.append(Image.fromarray(arr, mode="RGBA"))
     return out
+
+
+def _keep_large_components(mask: np.ndarray, ratio: float = 0.01) -> np.ndarray:
+    """Drop faint edge noise so the foreground mask is the actual character."""
+    labels, sizes = _label_components(mask)
+    if len(sizes) <= 1:
+        return mask
+    largest = max(sizes[1:])
+    keep = np.zeros_like(mask)
+    for label, size in enumerate(sizes[1:], start=1):
+        if size >= max(2, ratio * largest):
+            keep |= labels == label
+    return keep
 
 
 def lock_background(
@@ -110,14 +132,15 @@ def lock_background(
 
     A locked-camera video has a stationary character; this removes the pink
     background hallucinations that Wan produces after a few frames, while a
-    margin keeps the walk cycle inside the mask.
+    margin keeps the walk cycle inside the mask.  Only large components are
+    kept so faint edge noise cannot expand the crop to the whole frame.
     """
     if not frames:
         return []
     reference = min(max(1, reference_frames), len(frames))
     mask = np.zeros(_alpha(frames[0]).shape, dtype=bool)
     for frame in frames[:reference]:
-        mask |= _alpha(frame)
+        mask |= _keep_large_components(_alpha(frame))
     margin = max(1, int(round(min(mask.shape) * margin_ratio)))
     for _ in range(margin):
         mask = _dilate(mask)
@@ -500,6 +523,143 @@ def select_key_poses(frames: Sequence[Image.Image], action: str) -> tuple[int, .
     return tuple(sorted({0, n // 2, n - 1}))
 
 
+def clean_color_islands(frames: Sequence[Image.Image], passes: int = 1) -> list[Image.Image]:
+    """Replace isolated palette pixels with the local 3×3 majority colour."""
+    out: list[Image.Image] = []
+    for frame in frames:
+        arr = np.array(_rgba(frame))
+        for _ in range(max(1, passes)):
+            source = arr.copy()
+            mask = source[:, :, 3] > 0
+            for y in range(1, source.shape[0] - 1):
+                for x in range(1, source.shape[1] - 1):
+                    if not mask[y, x]:
+                        continue
+                    block = source[y - 1 : y + 2, x - 1 : x + 2]
+                    values = block[:, :, :3][block[:, :, 3] > 0]
+                    if len(values) == 0:
+                        continue
+                    colors, counts = np.unique(values, axis=0, return_counts=True)
+                    choice = int(np.argmax(counts))
+                    if counts[choice] >= 5 and not np.array_equal(colors[choice], source[y, x, :3]):
+                        arr[y, x, :3] = colors[choice]
+        out.append(Image.fromarray(arr, mode="RGBA"))
+    return out
+
+
+def place_on_canvas(
+    frames: Sequence[Image.Image],
+    canvas_size: int,
+    pivot: tuple[float, float] = (0.5, 0.78),
+) -> list[Image.Image]:
+    """Place character-sized frames on the shared action canvas at a fixed pivot."""
+    if not frames:
+        return []
+    width, height = frames[0].size
+    if width == canvas_size and height == canvas_size:
+        return list(frames)
+    x = int(round(pivot[0] * (canvas_size - width)))
+    y = int(round(pivot[1] * (canvas_size - height)))
+    out: list[Image.Image] = []
+    for frame in frames:
+        canvas = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+        canvas.paste(frame, (x, y), frame)
+        out.append(canvas)
+    return out
+
+
+def rigid_motion_frames(
+    frames: Sequence[Image.Image],
+    base_img: Image.Image,
+    key_color: tuple[int, int, int] | None = (255, 0, 255),
+    character_size: int = 64,
+    canvas_size: int = 96,
+    pivot: tuple[float, float] = (0.5, 0.78),
+    leg_x_gain: float = 4.0,
+    leg_y_gain: float = 1.2,
+    body_y_gain: float = 1.0,
+    max_shift: int = 6,
+) -> list[Image.Image]:
+    """Drive the original base sprite with rigid leg/body motion measured from a clip.
+
+    The model clip is only a motion reference: base pixels and colours are copied
+    verbatim, so the result keeps the exact sprite palette and hard pixel grid.
+    """
+    if not frames:
+        return []
+    base = _rgba(base_img)
+    if base.size != (character_size, character_size):
+        base = base.resize((character_size, character_size), Image.Resampling.NEAREST)
+    rig = analyze_sprite(base)
+    hip = rig.hip_y
+    cx = rig.cx
+    base_arr = np.array(base)
+
+    keyed = key_out_background(frames, key_color=key_color) if key_color else list(frames)
+    locked = lock_background(keyed, reference_frames=1, margin_ratio=0.01)
+    bbox = union_bbox(locked)
+    if bbox is None:
+        return [Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0)) for _ in frames]
+    left, top, right, bottom = bbox
+    side = max(right - left, bottom - top)
+    ecx, ecy = (left + right) / 2.0, (top + bottom) / 2.0
+    box = (
+        int(round(ecx - side / 2)),
+        int(round(ecy - side / 2)),
+        int(round(ecx + side / 2)),
+        int(round(ecy + side / 2)),
+    )
+    masks = [
+        np.array(frame.crop(box).resize((character_size, character_size), Image.Resampling.NEAREST))[:, :, 3] > 0
+        for frame in locked
+    ]
+
+    yy, xx = np.mgrid[0:character_size, 0:character_size]
+    left_mask = (yy >= max(0, hip - 2)) & (xx < cx)
+    right_mask = (yy >= max(0, hip - 2)) & (xx >= cx)
+    upper_mask = yy < hip + 2
+
+    def metrics(mask: np.ndarray) -> tuple[float, float, int, int, float]:
+        left_pixels = mask & (xx < cx)
+        right_pixels = mask & (xx >= cx)
+        ly, lx = np.nonzero(left_pixels)
+        ry, rx = np.nonzero(right_pixels)
+        ys, _xs = np.nonzero(mask)
+        return (
+            float(lx.mean()) if len(lx) else cx,
+            float(rx.mean()) if len(rx) else cx,
+            int(ly.max()) if len(ly) else character_size - 1,
+            int(ry.max()) if len(ry) else character_size - 1,
+            float(ys[ys < hip].mean()) if (ys < hip).any() else 0.0,
+        )
+
+    if not masks:
+        return []
+    reference = metrics(masks[0])
+
+    def clamp(value: float) -> int:
+        return max(-max_shift, min(max_shift, int(round(value))))
+
+    out: list[Image.Image] = []
+    for mask in masks:
+        current = metrics(mask)
+        dxl = clamp((current[0] - reference[0]) * leg_x_gain)
+        dxr = clamp((current[1] - reference[1]) * leg_x_gain)
+        dyl = clamp((current[2] - reference[2]) * leg_y_gain)
+        dyr = clamp((current[3] - reference[3]) * leg_y_gain)
+        dyu = clamp((current[4] - reference[4]) * body_y_gain)
+        canvas = Image.new("RGBA", (character_size, character_size), (0, 0, 0, 0))
+        for mask_region, dx, dy in ((left_mask, dxl, dyl), (right_mask, dxr, dyr)):
+            region = np.where(mask_region[:, :, None], base_arr, 0).astype(np.uint8)
+            image = Image.fromarray(region, mode="RGBA")
+            canvas.paste(image, (dx, dy), image)
+        region = np.where(upper_mask[:, :, None], base_arr, 0).astype(np.uint8)
+        image = Image.fromarray(region, mode="RGBA")
+        canvas.paste(image, (0, dyu), image)
+        out.append(place_on_canvas([canvas], canvas_size, pivot=pivot)[0])
+    return out
+
+
 def process_video(
     frames: Sequence[Image.Image],
     action: str,
@@ -512,38 +672,75 @@ def process_video(
     color_reference: Image.Image | None = None,
     reference_image: Image.Image | None = None,
     min_base_similarity: float = 0.0,
+    character_size: int | None = None,
+    canvas_size: int | None = None,
+    color_stabilize: bool = True,
+    median_cleanup: bool = True,
+    color_islands: bool = True,
+    motion_mode: str = "render",
 ) -> VideoResult:
     """Full video-to-sprite pipeline for one action clip.
 
-    ``color_reference`` supplies the base sprite's dominant colours (identity
-    anchor).  ``reference_image`` is the procedural idle frame on the same
-    canvas; the processed clip is rejected if it drifts too far from it.
+    ``color_reference`` supplies the base palette (identity anchor).
+    ``reference_image`` is the procedural idle frame on the same canvas; the
+    processed clip is rejected if it drifts too far from it.
+    ``character_size``/``canvas_size`` let a 64px character sit on the 96px
+    action canvas at the exact base scale.  Faithful providers pass
+    ``color_stabilize=False`` and ``median_cleanup=False``.
     """
     source_count = len(frames)
     looping = action in LOOPING_ACTIONS if loop is None else loop
-    keyed = key_out_background(frames, key_color=key_color, tolerance=tolerance) if key_color else list(frames)
-    keyed = lock_background(
-        keyed,
-        reference_frames=1,
-        margin_ratio=0.01 if looping else 0.08,
-    )
-    keyed = [frame.filter(ImageFilter.MedianFilter(3)) for frame in keyed]
-    keyed = stabilize_colors(keyed)
+    character_size = int(character_size or target_size)
+    final_size = int(canvas_size or character_size)
 
-    palette = dominant_palette(color_reference, max_colors=12) if color_reference is not None else palette_colors
-    small = pixelize_frames(keyed, target_size=target_size, palette_colors=palette)
-    small = [frame.filter(ImageFilter.MedianFilter(3)) for frame in small]
-    if palette is not None:
-        small = [snap_to_palette(frame, palette) for frame in small]
-    small = clean_alpha(small)
-    registered, _offset = register_frames(small, pivot=pivot)
-    cleaned = remove_flicker(registered)
+    if motion_mode == "rigid" and color_reference is not None:
+        # Use the AI clip only for motion; keep the base sprite's exact pixels.
+        cleaned = rigid_motion_frames(
+            frames,
+            color_reference,
+            key_color=key_color,
+            character_size=character_size,
+            canvas_size=final_size,
+            pivot=pivot,
+        )
+    else:
+        keyed = key_out_background(frames, key_color=key_color, tolerance=tolerance) if key_color else list(frames)
+        keyed = lock_background(
+            keyed,
+            reference_frames=1,
+            margin_ratio=0.01 if looping else 0.08,
+        )
+
+        # Quantize at source resolution first: the AI video has tens of thousands
+        # of anti-aliased colours, but the base sprite has ~30.  Snapping before
+        # downsampling prevents colour confetti and preserves the base palette.
+        palette = dominant_palette(color_reference, max_colors=32) if color_reference is not None else palette_colors
+        if palette is not None:
+            keyed = [snap_to_palette(frame, palette) for frame in keyed]
+        if color_stabilize:
+            keyed = stabilize_colors(keyed)
+        if median_cleanup:
+            keyed = [frame.filter(ImageFilter.MedianFilter(3)) for frame in keyed]
+
+        small = pixelize_frames(keyed, target_size=character_size, palette_colors=palette)
+        if median_cleanup:
+            small = [frame.filter(ImageFilter.MedianFilter(3)) for frame in small]
+        if palette is not None:
+            small = [snap_to_palette(frame, palette) for frame in small]
+        small = clean_alpha(small)
+        registered, _offset = register_frames(small, pivot=pivot)
+        cleaned = remove_flicker(registered)
+        if color_islands:
+            cleaned = clean_color_islands(cleaned)
+
+        if final_size != character_size:
+            cleaned = place_on_canvas(cleaned, final_size, pivot=pivot)
 
     base_similarity = 1.0
     if reference_image is not None:
         reference = _rgba(reference_image)
-        if reference.size != (target_size, target_size):
-            reference = reference.resize((target_size, target_size), Image.Resampling.NEAREST)
+        if reference.size != (final_size, final_size):
+            reference = reference.resize((final_size, final_size), Image.Resampling.NEAREST)
         base_similarity = float(np.mean([appearance_similarity(reference, frame) for frame in cleaned[:3]]))
         if base_similarity < min_base_similarity:
             raise VideoQualityError(
@@ -573,7 +770,7 @@ def process_video(
     return VideoResult(
         frames=cleaned,
         action=action,
-        target_size=target_size,
+        target_size=final_size,
         pivot=pivot,
         loop=looping,
         seam_difference=round(seam, 6),
@@ -585,6 +782,8 @@ def process_video(
         trimmed=trimmed,
         stability_scores=tuple(stable_scores),
         base_similarity=round(base_similarity, 4),
+        character_size=character_size,
+        canvas_size=final_size,
     )
 
 
