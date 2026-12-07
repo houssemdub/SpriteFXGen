@@ -18,6 +18,8 @@ class FrameInput:
     duration_ms: int = 100
     tag: str = ""
     pivot: tuple[float, float] = (0.5, 1.0)
+    loop: bool | None = None  # tag-level playback flag; None when unknown
+    events: tuple[str, ...] = ()  # gameplay events fired on this frame
 
 
 def extrude_image(img: Image.Image) -> Image.Image:
@@ -112,6 +114,8 @@ def pack_atlas(
 
     aseprite_frames: dict[str, Any] = {}
     tag_ranges: dict[str, list[int]] = {}
+    tag_loop: dict[str, bool] = {}
+    tag_events: dict[str, list[tuple[int, str]]] = {}
 
     for frame_index, frame_input in enumerate(frames):
         rect = rect_map[frame_input.id]
@@ -154,17 +158,29 @@ def pack_atlas(
 
         tag = frame_input.tag or frame_input.id.rsplit(" ", 1)[0]
         tag_ranges.setdefault(tag, []).append(frame_index)
+        if frame_input.loop is not None:
+            tag_loop[tag] = frame_input.loop
+        for event_name in frame_input.events:
+            tag_events.setdefault(tag, []).append((frame_index, event_name))
 
     frame_tags = []
     for tag_name, indices in tag_ranges.items():
-        frame_tags.append(
-            {
-                "name": tag_name,
-                "from": min(indices),
-                "to": max(indices),
-                "direction": "forward",
-            }
-        )
+        tag_start = min(indices)
+        tag: dict[str, Any] = {
+            "name": tag_name,
+            "from": tag_start,
+            "to": max(indices),
+            "direction": "forward",
+        }
+        if tag_name in tag_loop:
+            tag["loop"] = tag_loop[tag_name]
+        events = [
+            {"frame": frame_index - tag_start, "name": event_name}
+            for frame_index, event_name in tag_events.get(tag_name, [])
+        ]
+        if events:
+            tag["events"] = events
+        frame_tags.append(tag)
 
     json_data = {
         "frames": aseprite_frames,

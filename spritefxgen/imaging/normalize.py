@@ -161,8 +161,16 @@ def normalize_sprite(
     # 1. Downscale to target dimensions if source is larger (e.g. 64x64 -> 32x32)
     img = k_centroid_downscale(image, target_w, target_h, palette_colors)
 
-    # 2. Anchor framing (e.g. feet touching floor)
-    img = enforce_anchor(img, target_w, target_h, anchor=anchor)
+    # 2. Anchor framing (e.g. feet touching floor).  A feet-anchored sprite that
+    #    touches the bottom row has no room for its bottom outline pixel, so
+    #    reserve one row before outlining and frame into that reduced height.
+    bottom_margin = 1 if outline and anchor == "feet" else 0
+    frame_h = max(1, target_h - bottom_margin)
+    img = enforce_anchor(img, target_w, frame_h, anchor=anchor)
+    if bottom_margin:
+        canvas = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
+        canvas.paste(img, (0, 0), img)
+        img = canvas
 
     # 3. Palette snap
     if palette_colors is not None and len(palette_colors) > 0:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -12,11 +13,15 @@ from PIL import Image
 
 from . import config, credits, db
 from .imaging.animator import (
+    ACTION_CANVAS_PIVOT,
     ACTION_SPECS,
     ALL_ACTIONS,
+    action_canvas_size,
     action_fps,
     action_frame_durations,
+    action_timing_durations,
     analyze_sprite,
+    animation_events,
     generate_action_suite,
     infer_archetype_hint,
 )
@@ -24,10 +29,14 @@ from .imaging.contactsheet import make_contact_sheet, save_gif
 from .imaging.normalize import normalize_sprite
 from .imaging.packer import FrameInput, pack_atlas
 from .imaging.palette import palette_hash, parse_palette
-from .imaging.quality import pick_best_variant, score_variants
+from .imaging.quality import rank_variants, score_variants
+from .imaging.video import VideoResult, process_video
 from .providers.base import AssetSpec, GeneratedImage, Provider
 from .providers.captions import expand_caption
 from .providers.fake import FakeProvider
+from .providers.wan import KEY_COLOR, get_video_provider
+
+logger = logging.getLogger("spritefxgen.pipeline")
 
 VALID_TRANSITIONS: dict[str, set[str]] = {
     "draft": {"generating", "rejected"},
@@ -78,7 +87,7 @@ def run_add_still(
     prompt: str,
     asset_id: str | None = None,
     caption: str = "",
-    size: int = 32,
+    size: int | None = None,
     anchor: str = "feet",
     seed: int = 7,
     n: int = 4,
@@ -87,6 +96,7 @@ def run_add_still(
 ) -> db.Asset:
     """Generate, normalize, and save still sprite variants into the workspace."""
     cfg = ws.load()
+    size = int(size or cfg.get("character_size", cfg.get("size", 64)))
     chosen_provider = provider_name or cfg.get("provider", "fake")
     aid = config.validate_asset_id(asset_id or config.slug(prompt))
 
@@ -183,9 +193,12 @@ def run_add_still(
         c3 = make_contact_sheet(normalized_images, scale=3)
         c3.save(asset_dir / "contact_3x.png")
 
-        # Deterministically pick the cleanest silhouette as the hero variant.
-        quality_scores = score_variants(normalized_images)
-        selected_variant = pick_best_variant(normalized_images)
+        # Deterministically rank silhouettes; side-view characters drop symmetry
+        # and gain points for separated legs and grounded feet.
+        archetype_hint = infer_archetype_hint(prompt)
+        quality_scores = score_variants(normalized_images, archetype=archetype_hint)
+        candidate_ranking = rank_variants(normalized_images, archetype=archetype_hint, top=3)
+        selected_variant = candidate_ranking[0]
         selected_image = normalized_images[selected_variant]
 
         # Synthesize organic breathing idle motion for preview.gif so the sprite feels alive!
@@ -210,8 +223,10 @@ def run_add_still(
             "palette_hash": pal_hash,
             "variant_hashes": variant_hashes,
             "selected_variant": selected_variant,
+            "candidate_ranking": candidate_ranking,
+            "candidates": [{"variant": index, "score": quality_scores[index]["score"]} for index in candidate_ranking],
             "quality_scores": quality_scores,
-            "archetype": analyze_sprite(selected_image, archetype_hint=infer_archetype_hint(prompt)).archetype,
+            "archetype": analyze_sprite(selected_image, archetype_hint=archetype_hint).archetype,
         }
 
         # Step 3: Normalizing -> Review
@@ -254,8 +269,14 @@ def run_regen(ws: config.Workspace, asset_id: str) -> db.Asset:
     size = int(meta.get("size", asset.w))
     anchor = meta.get("anchor", asset.anchor)
     outline = bool(meta.get("outline", False))
+    # Animation metadata lives beside the still metadata, so re-render the same
+    # action suite (and fps override) instead of silently dropping it.
+    stored_actions = [name for name in meta.get("actions", {}) if name in ACTION_SPECS]
+    animation_fps = int(meta.get("animation_fps", 0))
+    stored_raw_clips = dict(meta.get("raw_clips", {}))
+    stored_backend = str(meta.get("animation_backend", "procedural"))
 
-    return run_add_still(
+    regenerated = run_add_still(
         ws=ws,
         prompt=prompt,
         asset_id=aid,
@@ -267,6 +288,20 @@ def run_regen(ws: config.Workspace, asset_id: str) -> db.Asset:
         provider_name=provider_name,
         outline=outline,
     )
+    if stored_actions:
+        if stored_raw_clips:
+            # run_add_still rebuilds the still metadata; put the raw clips back
+            # so replay can rebuild video actions without another Wan run.
+            conn = db.init_db(ws.db_path)
+            current = db.get_asset(conn, aid)
+            if current is not None:
+                restored = current.meta
+                restored["raw_clips"] = stored_raw_clips
+                restored["animation_backend"] = stored_backend
+                db.update_asset(conn, aid, meta_json=json.dumps(restored))
+            conn.close()
+        regenerated = animate_asset(ws, aid, actions=stored_actions, fps=animation_fps, backend="replay")
+    return regenerated
 
 
 def review_asset(
@@ -354,16 +389,62 @@ def reject_asset(
     return final_asset
 
 
+def _frame_hash(frame: Image.Image) -> str:
+    return hashlib.sha256(frame.convert("RGBA").tobytes()).hexdigest()
+
+
+def _save_raw_clip(
+    asset_dir: Path,
+    action: str,
+    frames: list[Image.Image],
+    provider_meta: dict[str, Any],
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist the raw video frames so regen can rebuild without calling Wan again."""
+    raw_dir = asset_dir / "raw" / action
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    for stale in raw_dir.glob("*.png"):
+        stale.unlink()
+    hashes: list[str] = []
+    for index, frame in enumerate(frames):
+        path = raw_dir / f"{index:03d}.png"
+        frame.convert("RGBA").save(path)
+        hashes.append(_frame_hash(frame))
+    clip_hash = hashlib.sha256("".join(hashes).encode("ascii")).hexdigest()
+    entry = {
+        "dir": f"raw/{action}",
+        "frames": len(frames),
+        "hash": clip_hash,
+        "frame_hashes": hashes,
+        "provider": provider_meta,
+        "settings": settings,
+    }
+    (raw_dir / "clip.json").write_text(json.dumps(entry, indent=2), encoding="utf-8")
+    return entry
+
+
+def _load_raw_clip(asset_dir: Path, entry: dict[str, Any]) -> list[Image.Image]:
+    raw_dir = asset_dir / str(entry.get("dir", ""))
+    paths = sorted(raw_dir.glob("*.png"))
+    if not paths:
+        raise FileNotFoundError(f"raw clip missing: {raw_dir}")
+    return [Image.open(path).convert("RGBA") for path in paths]
+
+
 def animate_asset(
     ws: config.Workspace,
     asset_id: str,
     actions: list[str] | None = None,
     fps: int = 0,
+    backend: str | None = None,
+    video_provider: str | None = None,
+    seed: int | None = None,
 ) -> db.Asset:
-    """Synthesize living procedural action animations for an asset.
+    """Synthesize action animations using the procedural rig or a local video model.
 
-    ``fps=0`` (the default) uses each action's tuned playback rate.  A positive
-    value overrides every action for previews or engine-specific timing.
+    ``backend`` is ``procedural``, ``video`` or ``replay``.  ``replay`` rebuilds
+    video actions from stored raw clips without touching the GPU, which is what
+    ``regen`` uses.  ``fps=0`` keeps each action's tuned playback rate.
     """
     aid = config.validate_asset_id(asset_id)
     conn = db.init_db(ws.db_path)
@@ -389,56 +470,181 @@ def animate_asset(
         var_file = pngs[0]
 
     base_img = Image.open(var_file).convert("RGBA")
-    pal_arr = parse_palette(ws.colors())
+    palette_colors = ws.colors()
+    pal_arr = parse_palette(palette_colors)
     target_actions = actions or list(ALL_ACTIONS)
     hint = infer_archetype_hint(f"{asset.name} {asset.meta.get('prompt', '')}")
+    canvas_size = action_canvas_size(max(base_img.width, base_img.height))
 
-    suite = generate_action_suite(base_img, actions=target_actions, palette_colors=pal_arr, archetype_hint=hint)
+    cfg = ws.load()
+    animation_cfg = cfg.get("animation") or {}
+    chosen_backend = (backend or animation_cfg.get("backend") or "procedural").lower()
+    if chosen_backend not in ("procedural", "video", "replay"):
+        conn.close()
+        raise ValueError(f"unknown animation backend: {chosen_backend}")
+    base_seed = int(seed if seed is not None else asset.meta.get("seed", 0))
+    provider = None
+    provider_meta: dict[str, Any] = {}
+    if chosen_backend in ("video", "replay") and video_provider != "none":
+        if chosen_backend == "video":
+            provider = get_video_provider(video_provider, ws)
+            provider_meta = provider.metadata()
 
-    actions_meta = asset.meta.get("actions", {})
+    actions_meta = dict(asset.meta.get("actions", {}))
+    raw_clips = dict(asset.meta.get("raw_clips", {}))
     actions_dir = asset_dir / "actions"
     actions_dir.mkdir(parents=True, exist_ok=True)
 
-    for act_name, frame_list in suite.items():
-        act_dir = actions_dir / act_name
-        act_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        for index, act_name in enumerate(target_actions):
+            spec = ACTION_SPECS[act_name]
+            frames: list[Image.Image] | None = None
+            video_result: VideoResult | None = None
+            backend_used = "procedural"
+            raw_entry = raw_clips.get(act_name)
 
-        for idx, f in enumerate(frame_list):
-            f.save(act_dir / f"{idx:02d}.png")
+            if chosen_backend == "video" and provider is not None:
+                try:
+                    clip = provider.generate_clip(base_img, act_name, seed=base_seed + index)
+                    raw_entry = _save_raw_clip(
+                        asset_dir,
+                        act_name,
+                        clip,
+                        provider_meta,
+                        dict(animation_cfg.get("video") or {}),
+                    )
+                    raw_clips[act_name] = raw_entry
+                    video_result = process_video(
+                        clip,
+                        act_name,
+                        target_size=canvas_size,
+                        palette_colors=palette_colors,
+                        key_color=KEY_COLOR,
+                        pivot=ACTION_CANVAS_PIVOT,
+                        loop=spec.loop,
+                    )
+                    frames = video_result.frames
+                    backend_used = "video"
+                except (RuntimeError, ValueError, OSError, ImportError) as exc:
+                    logger.warning("video backend failed for %s/%s: %s", aid, act_name, exc)
+                    frames = None
+            elif chosen_backend == "replay" and raw_entry:
+                try:
+                    clip = _load_raw_clip(asset_dir, raw_entry)
+                    video_result = process_video(
+                        clip,
+                        act_name,
+                        target_size=canvas_size,
+                        palette_colors=palette_colors,
+                        key_color=KEY_COLOR,
+                        pivot=ACTION_CANVAS_PIVOT,
+                        loop=spec.loop,
+                    )
+                    frames = video_result.frames
+                    backend_used = "video"
+                except (OSError, ValueError) as exc:
+                    logger.warning("raw clip replay failed for %s/%s: %s", aid, act_name, exc)
+                    frames = None
 
-        durations = action_frame_durations(act_name, fps)
-        gif_path = asset_dir / f"anim_{act_name}.gif"
-        save_gif(frame_list, gif_path, duration_ms=durations)
+            if frames is None:
+                frames = generate_action_suite(
+                    base_img,
+                    actions=[act_name],
+                    palette_colors=pal_arr,
+                    archetype_hint=hint,
+                    canvas_size=canvas_size,
+                    pivot=ACTION_CANVAS_PIVOT,
+                )[act_name]
+                backend_used = "procedural-fallback" if chosen_backend == "video" else "procedural"
 
-        sheet_1x = make_contact_sheet(frame_list, scale=1)
-        sheet_3x = make_contact_sheet(frame_list, scale=3)
-        sheet_1x.save(asset_dir / f"anim_{act_name}_sheet_1x.png")
-        sheet_3x.save(asset_dir / f"anim_{act_name}_sheet_3x.png")
+            events = animation_events(act_name, len(frames))
+            event_fx = dict(animation_cfg.get("event_fx") or {})
+            if backend_used == "video" and event_fx:
+                # Video frames have no hand-plotted garnish; composite the
+                # configured pixelfx layer on its gameplay event instead.
+                event_names = {str(event["name"]) for event in events}
+                wanted = {name: fx_id for name, fx_id in event_fx.items() if name in event_names}
+                if wanted:
+                    try:
+                        from .imaging.eventfx import composite_events, extract_sheet_frames
+                        from .providers.pixelfx import PixelFX
 
-        spec = ACTION_SPECS[act_name]
-        actions_meta[act_name] = {
-            "frames": len(frame_list),
-            "fps": action_fps(act_name, fps),
-            "duration_ms": int(round(sum(durations) / len(durations))),
-            "frame_durations_ms": durations,
-            "loop": spec.loop,
-            "note": spec.note,
-            "gif": f"anim_{act_name}.gif",
-            "sheet_1x": f"anim_{act_name}_sheet_1x.png",
-            "sheet_3x": f"anim_{act_name}_sheet_3x.png",
-        }
+                        pfx = PixelFX(ws)
+                        effects = {}
+                        for event_name, fx_id in wanted.items():
+                            rendered = pfx.render(str(fx_id), seed=base_seed)
+                            effects[event_name] = extract_sheet_frames(rendered["sheet_png"], rendered["sheet_json"])
+                        frames = composite_events(frames, events, effects)
+                    except (RuntimeError, OSError, ValueError) as exc:
+                        logger.warning("event fx unavailable for %s/%s: %s", aid, act_name, exc)
 
-    # If idle was generated, update the primary preview.gif with tuned timing.
-    if "idle" in suite:
-        save_gif(
-            suite["idle"],
-            asset_dir / "preview.gif",
-            duration_ms=action_frame_durations("idle", fps),
-        )
+            act_dir = actions_dir / act_name
+            act_dir.mkdir(parents=True, exist_ok=True)
+            for stale in act_dir.glob("*.png"):
+                stale.unlink()
+            for frame_index, frame in enumerate(frames):
+                frame.save(act_dir / f"{frame_index:02d}.png")
+
+            durations = action_timing_durations(act_name, len(frames), fps)
+            gif_path = asset_dir / f"anim_{act_name}.gif"
+            save_gif(frames, gif_path, duration_ms=durations)
+
+            make_contact_sheet(frames, scale=1).save(asset_dir / f"anim_{act_name}_sheet_1x.png")
+            make_contact_sheet(frames, scale=3).save(asset_dir / f"anim_{act_name}_sheet_3x.png")
+
+            info: dict[str, Any] = {
+                "frames": len(frames),
+                "fps": action_fps(act_name, fps),
+                "duration_ms": int(round(sum(durations) / len(durations))),
+                "frame_durations_ms": durations,
+                "loop": spec.loop,
+                "events": events,
+                "note": spec.note,
+                "backend": backend_used,
+                "gif": f"anim_{act_name}.gif",
+                "sheet_1x": f"anim_{act_name}_sheet_1x.png",
+                "sheet_3x": f"anim_{act_name}_sheet_3x.png",
+            }
+            if backend_used == "video" and video_result is not None:
+                info.update(
+                    {
+                        "source_frames": video_result.source_frames,
+                        "seam_difference": video_result.seam_difference,
+                        "key_poses": list(video_result.key_poses),
+                        "pivot": list(video_result.pivot),
+                        "source_fps": float(provider_meta.get("fps", 24)),
+                        "timing": "video",
+                    }
+                )
+                if raw_entry:
+                    info["raw_clip"] = {"dir": raw_entry["dir"], "hash": raw_entry["hash"]}
+            else:
+                info["timing"] = "procedural"
+            actions_meta[act_name] = info
+
+            if act_name == "idle":
+                save_gif(frames, asset_dir / "preview.gif", duration_ms=durations)
+    finally:
+        if provider is not None:
+            provider.unload()
 
     meta = asset.meta
     meta["actions"] = actions_meta
+    meta["animation_fps"] = fps
+    used_video = any(actions_meta.get(name, {}).get("backend") == "video" for name in target_actions)
+    if used_video:
+        meta["animation_backend"] = "video"
+    elif chosen_backend == "video":
+        meta["animation_backend"] = "procedural-fallback"
+    elif chosen_backend == "replay":
+        meta["animation_backend"] = "procedural"
+    else:
+        meta["animation_backend"] = chosen_backend
+    meta["action_canvas"] = {"w": canvas_size, "h": canvas_size, "pivot": list(ACTION_CANVAS_PIVOT)}
     meta["archetype"] = analyze_sprite(base_img, archetype_hint=hint).archetype
+    meta["raw_clips"] = raw_clips
+    if provider is not None:
+        meta["video_model"] = provider_meta
     meta.setdefault("selected_variant", selected)
     db.update_asset(conn, aid, meta_json=json.dumps(meta))
     updated_asset = db.get_asset(conn, aid)
@@ -446,6 +652,55 @@ def animate_asset(
     if updated_asset is None:
         raise RuntimeError(f"failed to reload asset: {aid}")
     return updated_asset
+
+
+def select_variant(ws: config.Workspace, asset_id: str, variant: int) -> db.Asset:
+    """Human override of the auto-picked hero variant; rebases previews and actions."""
+    aid = config.validate_asset_id(asset_id)
+    conn = db.init_db(ws.db_path)
+    asset = db.get_asset(conn, aid)
+    if asset is None:
+        conn.close()
+        raise ValueError(f"asset not found: {aid}")
+
+    meta = asset.meta
+    hashes = meta.get("variant_hashes", [])
+    if variant < 0 or (hashes and variant >= len(hashes)):
+        conn.close()
+        raise ValueError(f"variant {variant} out of range for {aid}")
+    asset_dir = ws.resolve(asset.path)
+    var_file = asset_dir / f"{variant:02d}.png"
+    if not var_file.is_file():
+        conn.close()
+        raise ValueError(f"variant file not found: {var_file.name}")
+
+    meta["selected_variant"] = variant
+    meta["selection_source"] = "human"
+    db.update_asset(conn, aid, meta_json=json.dumps(meta))
+    conn.close()
+
+    stored_actions = [name for name in meta.get("actions", {}) if name in ACTION_SPECS]
+    if stored_actions:
+        stored_backend = str(meta.get("animation_backend", "procedural"))
+        if stored_backend == "replay":
+            stored_backend = "video"
+        return animate_asset(
+            ws,
+            aid,
+            actions=stored_actions,
+            fps=int(meta.get("animation_fps", 0)),
+            backend=stored_backend,
+        )
+
+    base_img = Image.open(var_file).convert("RGBA")
+    idle_frames = generate_action_suite(base_img, actions=["idle"], palette_colors=parse_palette(ws.colors()))["idle"]
+    save_gif(idle_frames, asset_dir / "preview.gif", duration_ms=action_frame_durations("idle"))
+    conn = db.init_db(ws.db_path)
+    updated = db.get_asset(conn, aid)
+    conn.close()
+    if updated is None:
+        raise RuntimeError(f"failed to reload asset: {aid}")
+    return updated
 
 
 def export_atlas(
@@ -475,6 +730,14 @@ def export_atlas(
                 default_pivot = (0.5, 0.0)
             else:
                 default_pivot = (0.5, 1.0)
+
+            canvas_meta = asset.meta.get("action_canvas") or {}
+            canvas_pivot = canvas_meta.get("pivot")
+            action_pivot = (
+                (float(canvas_pivot[0]), float(canvas_pivot[1]))
+                if isinstance(canvas_pivot, list) and len(canvas_pivot) == 2
+                else default_pivot
+            )
 
             if asset.kind == "still":
                 variant = asset.meta.get("selected_variant", 0)
@@ -511,6 +774,14 @@ def export_atlas(
                     if act_dir.is_dir():
                         act_pngs = sorted(act_dir.glob("*.png"))
                         durations = act_info.get("frame_durations_ms") or [int(act_info.get("duration_ms", 100))]
+                        act_loop = act_info.get("loop")
+                        if act_loop is None and act_name in ACTION_SPECS:
+                            act_loop = ACTION_SPECS[act_name].loop
+                        events_by_frame: dict[int, list[str]] = {}
+                        for event in act_info.get("events", []):
+                            events_by_frame.setdefault(int(event.get("frame", 0)), []).append(
+                                str(event.get("name", ""))
+                            )
                         for f_idx, p in enumerate(act_pngs):
                             dur = int(durations[f_idx]) if f_idx < len(durations) else int(durations[-1])
                             frames.append(
@@ -519,7 +790,9 @@ def export_atlas(
                                     image=Image.open(p).convert("RGBA"),
                                     duration_ms=dur,
                                     tag=f"{asset.id}-{act_name}",
-                                    pivot=default_pivot,
+                                    pivot=action_pivot,
+                                    loop=act_loop,
+                                    events=tuple(events_by_frame.get(f_idx, ())),
                                 )
                             )
 

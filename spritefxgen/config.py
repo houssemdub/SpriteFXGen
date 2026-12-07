@@ -62,7 +62,10 @@ class ConfigError(RuntimeError):
 def default_config() -> dict:
     return {
         "name": "SpriteFXGen Game",
+        # `size` stays 32 for imported packs (M6 contract); characters default to
+        # RD Flow's native 64 so detail is not halved.
         "size": 32,
+        "character_size": 64,
         "anchor": "feet",
         "provider": "fake",
         "palette": {
@@ -80,6 +83,21 @@ def default_config() -> dict:
         },
         "pixelorama": "",
         "fps": 12,
+        "animation": {
+            "backend": "procedural",
+            "event_fx": {},
+            "video": {
+                "provider": "wan",
+                "model": "vendor/wan2.2-ti2v-5b",
+                "width": 480,
+                "height": 480,
+                "frames": 49,
+                "steps": 20,
+                "guidance": 5.0,
+                "offload": "sequential",
+                "character_fraction": 0.55,
+            },
+        },
     }
 
 

@@ -51,7 +51,7 @@ class GenerateRequest(BaseModel):
     prompt: str = ""
     caption: str = ""
     fx_id: str = ""
-    size: int = 32
+    size: int | None = None
     anchor: str = "feet"
     seed: int = 7
     n: int = 4
@@ -63,6 +63,13 @@ class GenerateRequest(BaseModel):
 class AnimateRequest(BaseModel):
     actions: list[str] = Field(default_factory=lambda: list(ALL_ACTIONS))
     fps: int = 0
+    backend: str | None = None
+    video_provider: str | None = None
+    seed: int | None = None
+
+
+class SelectVariantRequest(BaseModel):
+    variant: int
 
 
 class ExpandRequest(BaseModel):
@@ -281,7 +288,15 @@ def reject_asset(asset_id: str, req: RejectRequest = RejectRequest()) -> dict[st
 def animate_asset_endpoint(asset_id: str, req: AnimateRequest = AnimateRequest()) -> dict[str, Any]:
     ws = _ws()
     try:
-        asset = pipeline.animate_asset(ws, asset_id, actions=req.actions, fps=req.fps)
+        asset = pipeline.animate_asset(
+            ws,
+            asset_id,
+            actions=req.actions,
+            fps=req.fps,
+            backend=req.backend,
+            video_provider=req.video_provider,
+            seed=req.seed,
+        )
         broadcast_event({"type": "asset", "asset_id": asset.id, "status": asset.status})
         return {
             "status": "ok",
@@ -289,6 +304,17 @@ def animate_asset_endpoint(asset_id: str, req: AnimateRequest = AnimateRequest()
             "actions": asset.meta.get("actions", {}),
         }
     except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/assets/{asset_id}/select-variant")
+def select_variant_endpoint(asset_id: str, req: SelectVariantRequest) -> dict[str, Any]:
+    ws = _ws()
+    try:
+        asset = pipeline.select_variant(ws, asset_id, req.variant)
+        broadcast_event({"type": "asset", "asset_id": asset.id, "status": asset.status})
+        return {"status": "ok", "asset_id": asset.id, "selected_variant": req.variant}
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

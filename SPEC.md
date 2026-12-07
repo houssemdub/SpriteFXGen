@@ -6,7 +6,7 @@
 
 1. **License guardrails:** RD Flow 64 images are commercial-OK, but the model must never be bundled into exported game output, and outputs must never be used as training data. Auto-generate `CREDITS.md`: pixelfx MIT notice, LPC CC-BY-SA attribution rows, CC0 sources.
 2. **GPU discipline:** one GPU job at a time (asyncio lock). RD Flow peaks ~6.6 GB; optional Ollama vision review runs *after* generation unloads. Never co-load.
-3. **Reproducibility:** every asset stores provider, full caption/prompt, seed, palette hash, and params. `sfxg regen <asset-id>` must reproduce it exactly.
+3. **Reproducibility:** every asset stores provider, full caption/prompt, seed, palette hash, and params. `sfxg regen <asset-id>` must reproduce it exactly. Procedural actions are re-rendered deterministically; video actions rebuild byte-identically from the **stored raw clip frames + hashes** in `assets/<id>/raw/<action>/`. Cross-machine video generation is not byte-identical, so the stored clip — not the model — is the reproducibility anchor.
 4. **Safety:** subprocess with list args (no `shell=True`), kebab-case id validation, path-traversal guards, server binds localhost only.
 
 ## Stack
@@ -21,13 +21,36 @@
 spritefxgen/
   cli.py  server.py  config.py  db.py  queue.py
   pipeline.py            # state machine + stage runners
-  providers/  base.py  rdflow.py  pixelfx.py  imports.py
+  providers/  base.py  rdflow.py  pixelfx.py  imports.py  wan.py  fake.py
   imaging/    normalize.py  contactsheet.py  packer.py  palette.py
+              animator.py  quality.py  video.py  eventfx.py
   review/     vlm.py  rubric.py
   web/        index.html      # SINGLE file, inline CSS/JS, no CDN
 project/                   # per-game workspace created by `sfxg init`
   project.json  palette.hex  assets/  fx/  atlases/  CREDITS.md  sfxg.db
 ```
+
+## Animation backends (approved 2026-12-07)
+
+Two backends sit behind `pipeline.animate_asset`:
+
+- **`procedural`** (default, CPU-only): silhouette-aware rig warping with nine tuned
+  actions. Deterministic and byte-identical on every machine.
+- **`video`** (GPU, optional): **Wan 2.2 TI2V-5B**, Apache-2.0, run locally through
+  `diffusers` with sequential CPU offload to stay inside the 10 GB VRAM budget.
+  The still is nearest-neighbour upscaled onto a flat magenta key background, animated
+  at 480p with 4n+1 frames, then passed through `imaging/video.py`: key-out, shared-grid
+  pixelization, one global foot-pivot registration, speckle removal, loop-seam selection
+  and key-pose selection.
+- Both backends share the larger action canvas (96×96 for a 64×64 still), the fixed
+  foot pivot `(0.5, 0.78)`, per-action durations and events, and the same atlas tags.
+- Raw clip frames and hashes are stored under `assets/<id>/raw/<action>/`. `sfxg regen`
+  replays those frames (`backend=replay`) without touching the GPU. If the video model
+  or its weights are unavailable, the pipeline logs a warning and falls back to the
+  procedural backend for that action.
+- Pixelfx event layers may be configured under `animation.event_fx` (for example
+  `{"hit": "impacts/hit-spark", "land": "impacts/heavy-landing"}`) and are composited
+  onto video frames at the metadata event frame.
 
 ## Data model (SQLite)
 

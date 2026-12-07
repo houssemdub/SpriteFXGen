@@ -135,7 +135,7 @@ def add(
     prompt: str = typer.Argument(..., help="Short description of the sprite to generate."),
     id: str | None = typer.Option(None, "--id", help="Asset ID (kebab-case)."),
     kind: str = typer.Option("still", "--kind", help="Asset kind: still, fx, anim, tile."),
-    size: int = typer.Option(32, "--size", help="Target square dimensions in pixels."),
+    size: int | None = typer.Option(None, "--size", help="Target square dimensions (default: project.json size, 64)."),
     anchor: str = typer.Option("feet", "--anchor", help="Framing anchor: feet, center, top."),
     seed: int = typer.Option(7, "--seed", help="Random seed for generation."),
     n: int = typer.Option(4, "--n", help="Number of variants to generate."),
@@ -379,8 +379,13 @@ def animate(
         help="Actions: idle,afk,walk,run,crouch,jump,attack,hurt,death or 'all'.",
     ),
     fps: int = typer.Option(0, "--fps", help="Override playback FPS for every action (0 = tuned per action)."),
+    backend: str | None = typer.Option(
+        None, "--backend", help="Animation backend: procedural (rig) or video (local Wan)."
+    ),
+    video_provider: str | None = typer.Option(None, "--video-provider", help="Video provider: wan or fake."),
+    seed: int | None = typer.Option(None, "--seed", help="Override the seed used for video clips."),
 ) -> None:
-    """Synthesize living procedural animations: idle, afk, walk, run, crouch, jump, attack, hurt, death."""
+    """Synthesize animations with the procedural rig or a local video model."""
     from . import pipeline
     from .imaging.animator import ALL_ACTIONS
 
@@ -391,7 +396,15 @@ def animate(
         act_list = [a.strip() for a in actions.split(",") if a.strip()]
 
     try:
-        asset = pipeline.animate_asset(ws, asset_id, actions=act_list, fps=fps)
+        asset = pipeline.animate_asset(
+            ws,
+            asset_id,
+            actions=act_list,
+            fps=fps,
+            backend=backend,
+            video_provider=video_provider,
+            seed=seed,
+        )
     except Exception as exc:
         typer.echo(f"animation error: {exc}")
         raise typer.Exit(1) from exc
@@ -404,6 +417,23 @@ def animate(
             f"  - {act:<8}: {info['frames']} frames @ {info['fps']:g} fps "
             f"({info['duration_ms']}ms avg, {loop})  {info.get('gif', '')}"
         )
+
+
+@app.command()
+def select(
+    asset_id: str = typer.Argument(..., help="Asset ID whose hero variant should change."),
+    variant: int = typer.Option(..., "--variant", help="Variant index to use as the hero (0-3)."),
+) -> None:
+    """Override the auto-picked hero variant and rebase previews/actions."""
+    from . import pipeline
+
+    ws = _ws()
+    try:
+        asset = pipeline.select_variant(ws, asset_id, variant)
+    except ValueError as exc:
+        typer.echo(f"select error: {exc}")
+        raise typer.Exit(1) from exc
+    typer.echo(f"selected variant {variant} for {asset.id} [{asset.status}]")
 
 
 if __name__ == "__main__":

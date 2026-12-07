@@ -262,3 +262,110 @@ when a later seed had a cleaner silhouette.
 - `ruff check` and `ruff format --check`: clean.
 - Real RD Flow showcases generated on the RTX 3080 with the new captions and rig hints:
   `arcane-knight` (winged), `ember-fox` (quadruped), `storm-harpy` (winged), `moss-slime` (blob).
+
+---
+
+## THINK.md Phase 0 — Baseline (2026-12-07)
+- `pytest -m "not gpu"`: **25 passed** (before this phase's new tests).
+- `ruff check .` and `ruff format --check .`: clean (46 files).
+- GPU: NVIDIA RTX 3080, 12,288 MiB total, 888 MiB used at baseline. Python 3.12 venv.
+- No GPUs were used during this phase.
+
+## THINK.md Phase 1 — Confirmed defect fixes (2026-12-07)
+Tests were written first in `tests/acceptance/test_think_phase1.py` (11 new tests,
+all reproduced failures before the code changes). No existing gate test was
+weakened, skipped or deleted.
+
+| # | Defect | Fix |
+|---|---|---|
+| 1 | Jump feet stayed on row 31 in every frame; `_warp` clamped out-of-range samples to the edge and smeared feet. | `_warp` now leaves out-of-range samples transparent. Jump starts/ends grounded and the apex has an empty bottom row. |
+| 2 | Slash "dark" edge used the brightest palette colour. | `_palette_colors` takes the darkest luminance entry (`order[-1]`) for the edge. |
+| 3 | Quadruped walk was byte-identical to biped walk. | Added `_quadruped_loop`: front/back leg phases, double body bob, run flight. Wired as its own branch in `_render_frames`. |
+| 4 | `regen` dropped animation metadata, so exports lost all actions. | `run_regen` re-renders the stored action list with the stored `animation_fps`; animations remain byte-identical across regen. |
+| 5 | Loop actions could be static after sub-pixel rounding. | Added `unique_frame_count()` plus a regression test: every looping action has ≥2 unique frames, walk/run ≥5. Real pose quality remains Phase 4 work. |
+| 6 | Feet-anchored sprites had no room for a bottom outline. | `normalize_sprite` reserves the bottom row when `outline=True` and `anchor="feet"`, then outlines. |
+| 7 | VLM triage only sent still-variant contact sheets. | Sends every action's 1× filmstrip as well, and the rubric now asks for foot sliding, loop seams, empty end frames and detached limbs. |
+| 8 | Ollama could stay resident in VRAM when RD Flow loads. | Payload sets `keep_alive: 0`. |
+| 9 | 10 s timeout and silently swallowed errors. | Default timeout is 120 s (cold model loads); HTTP/JSON/connection failures log a warning and fall back to the programmatic rubric. |
+| 10 | Atlas `frameTags` had no loop/one-shot flag or frame events. | `FrameInput` carries `loop` and per-frame `events`; tags emit `loop` and tag-local `events`. Animation metadata now records footsteps, hits, takeoffs and landings (walk 0/4, run 0/4, attack 4, hurt 0, jump 0/7). |
+
+### Phase 1 verification
+- `pytest tests/acceptance/test_think_phase1.py`: **11 passed**.
+- Full `pytest -m "not gpu"`: **36 passed**.
+- `ruff check .` and `ruff format --check .`: clean (47 files).
+- Numeric checks only; GIFs were not visually inspected in this phase. The human should
+  view the jump, walk and quadruped GIFs before Phase 2 sign-off.
+
+### Phase 1 follow-up after human visual review
+- The shipped `ember-fox` GIFs were from **2026-12-06**, before the Phase 1 fixes, so the
+  reported leg beams were the old `_warp` edge clamp. Regenerating was required to see the fix.
+- The first quadruped branch split legs at the body centre, so three of ember-fox's four
+  legs shared one phase. Added `detect_leg_columns()` (the row with the most separated runs
+  near the ground) and `_leg_phase_map()` (quarter-cycle four-beat walk; alternating trot run).
+- `ember-fox` (quadruped) and `arcane-knight` (winged) action suites regenerated with the
+  fixed engine. Verified numerically:
+  - ember-fox detects leg columns at x = 18, 26, 39, 47 and each steps on a distinct phase.
+  - Jump frames 2-6 of both assets have fully transparent bottom rows (no beams); frames
+    0-1 and 7-9 stay grounded.
+- Added `test_quadruped_legs_step_on_separate_beats`. `pytest -m "not gpu"`: **37 passed**.
+
+---
+
+## THINK.md Phase 2 — Better base sprites (2026-12-07)
+- Added `character_size = 64` to `project.json`; `sfxg add`, the API and `run_add_still` default to
+  it. `size` stays 32 so the M6 import gate remains valid (imports keep their 32px contract).
+- Captions now request a full side view facing right, limbs clear of the torso and a margin for
+  creature/quadruped/winged prompts. Ollama captions missing side-view language get one appended.
+- `quality.py` drops symmetry for side-view characters and adds separated-leg and grounded-feet
+  terms. `rank_variants()` stores the top three; `meta.candidate_ranking` / `candidates` feed the
+  dashboard's candidate picker.
+- `sfxg select <id> --variant N`, `POST /api/assets/{id}/select-variant` and a dashboard
+  "Top 3 candidates" strip let a human override the auto-picked hero.
+- Tests: `tests/acceptance/test_think_phase2.py` (4 passed).
+
+## THINK.md Phase 3 — Room to move (2026-12-07)
+- `_render_frames` accepts a shared `canvas_size` and `pivot`; the base sprite is placed on the
+  larger canvas before analysis, so every action shares 96×96 for a 64px still (48×48 for 32px).
+- Fixed foot pivot `(0.5, 0.78)` stored as `meta.action_canvas`; atlas action frames use it while
+  still frames keep `(0.5, 1.0)`. Frames are never individually trimmed or re-centred.
+- Tests: `tests/acceptance/test_think_phase3.py` (3 passed).
+
+## THINK.md Phase 4 — Wan 2.2 spike (approved 2026-12-07)
+- Provisioned `vendor/wan2.2-ti2v-5b` (`Wan-AI/Wan2.2-TI2V-5B-Diffusers`, Apache 2.0, ~30 GB).
+- Added `experiments/wan_spike/probe_wan.py` and `providers/wan.py` (diffusers lazy load,
+  sequential CPU offload, `output_type="pil"`, unload + `torch.cuda.empty_cache()`).
+- **Real result on the RTX 3080:** 480×480, 49 frames, 20 steps, seed 7.
+  - peak VRAM **6.88 GB** (inside the 10 GB budget),
+  - 69.3 s model load + 187.8 s generation,
+  - 49 raw frames → 24 unique pixel frames, palette-locked, seam 0.083.
+- Video generation is not byte-identical across machines; raw frames + hashes are the
+  reproducibility anchor. SPEC.md and AGENTS.md rule 3 updated accordingly.
+
+## THINK.md Phase 5 — Video to sprite frames (2026-12-07)
+- New `imaging/video.py`: key-out, shared-grid pixelization (`k_centroid_downscale` +
+  `snap_to_palette`), one global foot-pivot registration, single-frame speckle removal,
+  minimal-seam loop search and contact/passing key-pose selection.
+- All functions are pure and deterministic. Tests use synthetic moving-square clips:
+  `tests/acceptance/test_think_phase5.py` (6 passed).
+
+## THINK.md Phase 6 — Wire in and game feel (2026-12-07)
+- `pipeline.animate_asset(..., backend="procedural"|"video"|"replay", video_provider=...)`.
+  Video mode saves raw clips under `assets/<id>/raw/<action>/` with per-frame hashes and
+  falls back to the procedural rig (logged) if Wan is unavailable.
+- `regen` uses `backend="replay"`: it rebuilds video actions from stored raw frames with no GPU
+  and was verified byte-identical for banana-knight's Wan walk.
+- Timing is per backend: `action_timing_durations()` resamples the tuned weights to any frame
+  count; `animation_events()` scales footsteps/hits/landings onto the same frames.
+- Pixelfx event layers (`imaging/eventfx.py`) can composite configured effects onto video
+  frames at event time (`animation.event_fx`).
+- CLI `--backend/--video-provider/--seed`, API `AnimateRequest`, and README/dashboard updated.
+- Tests: `tests/acceptance/test_think_phase6.py` (6 passed).
+
+### Phase 2-6 verification and demo assets
+- `pytest -m "not gpu"`: **56 passed**. `ruff check .` and `ruff format --check .`: clean.
+- Real RD Flow assets generated at 64px with procedural actions: `banana-knight`,
+  `crystal-slime`, `thunder-boar`, `radiant-moth`.
+- `banana-knight` walk regenerated through the real Wan end-to-end path: 24 unique 96×96
+  frames, then `sfxg regen` replayed the stored raw clip byte-identically.
+- README now leads with the example gallery, including the Wan walk GIF/filmstrip.
+

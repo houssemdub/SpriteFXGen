@@ -536,9 +536,9 @@
               <select id="gen-size">
                 <option value="16">16x16</option>
                 <option value="24">24x24</option>
-                <option value="32" selected>32x32</option>
+                <option value="32">32x32</option>
                 <option value="48">48x48</option>
-                <option value="64">64x64</option>
+                <option value="64" selected>64x64</option>
               </select>
             </div>
             <div class="form-group">
@@ -626,6 +626,11 @@
                 <img id="review-img-3x" src="" alt="3x" style="width: auto; height: auto;">
               </div>
             </div>
+          </div>
+
+          <div id="candidate-strip" class="panel" style="margin-top: 16px; display: none;">
+            <h4 style="color: var(--text-muted); font-size: 13px; margin-bottom: 10px;">Top 3 candidates (quality-ranked)</h4>
+            <div id="candidate-list" style="display: flex; gap: 14px; flex-wrap: wrap;"></div>
           </div>
 
           <div style="margin-top: 20px; display: flex; gap: 10px; align-items: center;">
@@ -1007,8 +1012,51 @@
       document.getElementById('review-content').style.display = 'block';
       document.getElementById('review-img-1x').src = `/assets/${id}/contact_1x.png?t=${Date.now()}`;
       document.getElementById('review-img-3x').src = `/assets/${id}/contact_3x.png?t=${Date.now()}`;
+      renderCandidates(currentAsset);
       switchActionState('idle');
       loadReviewReports(id);
+    }
+
+    function renderCandidates(asset) {
+      const strip = document.getElementById('candidate-strip');
+      const list = document.getElementById('candidate-list');
+      const ranking = asset?.meta?.candidate_ranking || [];
+      const scores = asset?.meta?.quality_scores || [];
+      const selected = asset?.meta?.selected_variant;
+      if (!ranking.length) {
+        strip.style.display = 'none';
+        return;
+      }
+      strip.style.display = 'block';
+      list.innerHTML = ranking.map((variant, rank) => {
+        const score = Math.round(scores[variant]?.score || 0);
+        const current = variant === selected;
+        return `<div style="text-align:center; min-width:132px;">
+          <img src="/assets/${asset.id}/${String(variant).padStart(2, '0')}.png?t=${Date.now()}"
+               alt="variant ${variant}"
+               style="width:128px;height:128px;image-rendering:pixelated;background:var(--bg-elev);border:2px solid ${current ? 'var(--accent)' : 'var(--border)'};">
+          <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">#${rank + 1} · v${variant} · Q${score}</div>
+          ${current
+            ? '<span style="font-size:11px;color:var(--accent);font-weight:600;">✔ selected</span>'
+            : `<button class="btn btn-sm btn-outline" style="margin-top:4px;" onclick="selectVariant('${asset.id}',${variant})">Use this</button>`}
+        </div>`;
+      }).join('');
+    }
+
+    async function selectVariant(id, variant) {
+      const res = await fetch(`/api/assets/${id}/select-variant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ variant })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert('Select failed: ' + (err.detail || 'error'));
+        return;
+      }
+      await loadAssets();
+      currentAsset = assets.find(a => a.id === id);
+      await loadReviewAsset();
     }
 
     function switchActionState(act) {

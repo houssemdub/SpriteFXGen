@@ -16,7 +16,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from PIL import Image
@@ -82,6 +82,26 @@ ACTION_SPECS: dict[ActionType, ActionSpec] = {
         (1.0, 1.0, 1.0, 1.0, 1.0, 1.1, 1.2, 1.3, 1.4),
     ),
 }
+
+# Gameplay events keyed to the tuned action frames: (frame index, event name).
+# These travel into asset metadata and the atlas manifest so engines can trigger
+# footsteps, hits and landings without hand-authoring them.
+ACTION_EVENTS: dict[ActionType, tuple[tuple[int, str], ...]] = {
+    "walk": ((0, "footstep"), (4, "footstep")),
+    "run": ((0, "footstep"), (4, "footstep")),
+    "jump": ((0, "takeoff"), (7, "land")),
+    "attack": ((4, "hit"),),
+    "hurt": ((0, "hit"),),
+}
+
+# A 64px character renders into a 96px action canvas so jumps and weapon arcs
+# have room; the feet pivot stays on one fixed spot for every action.
+ACTION_CANVAS_PIVOT: tuple[float, float] = (0.5, 0.78)
+
+
+def action_canvas_size(size: int) -> int:
+    """Shared action-canvas side length for a still sprite of ``size`` pixels."""
+    return max(size + 8, int(round(size * 1.5)))
 
 
 @dataclass(frozen=True)
@@ -318,12 +338,20 @@ def _wing_weight(rig: SpriteRig, xs: np.ndarray, ny: np.ndarray) -> np.ndarray:
 
 
 def _warp(arr: np.ndarray, dx: np.ndarray, dy: np.ndarray) -> np.ndarray:
-    """Backwards-map every destination pixel; nearest-neighbour keeps pixels crisp."""
+    """Backwards-map every destination pixel; nearest-neighbour keeps pixels crisp.
+
+    Samples that fall outside the source canvas become transparent instead of
+    clamping to the edge.  Clamping used to smear the bottom row along the
+    ground, which kept jumps visually glued to the floor.
+    """
     h, w = arr.shape[:2]
     ys, xs = np.mgrid[0:h, 0:w]
-    src_y = np.clip(np.rint(ys - dy).astype(np.int64), 0, h - 1)
-    src_x = np.clip(np.rint(xs - dx).astype(np.int64), 0, w - 1)
-    return arr[src_y, src_x].copy()
+    src_y = np.rint(ys - dy).astype(np.int64)
+    src_x = np.rint(xs - dx).astype(np.int64)
+    valid = (src_y >= 0) & (src_y < h) & (src_x >= 0) & (src_x < w)
+    out = np.zeros_like(arr)
+    out[valid] = arr[src_y[valid], src_x[valid]]
+    return out
 
 
 def _scale_about(
@@ -447,6 +475,90 @@ def _biped_loop(
         dy += 0.45 * (1.0 - ny)
         return dx, dy
     return _biped_idle(rig, ys, xs, ny, phase, params.get("bob", 1.0))
+
+
+def detect_leg_columns(rig: SpriteRig, max_legs: int = 4) -> list[float]:
+    """X centres of the leg columns visible near the ground, left to right.
+
+    A side-view quadruped exposes up to four columns at the feet.  The row with
+    the most separated runs in the bottom fifth of the silhouette is the best
+    estimate; the body-centre split is only a fallback.
+    """
+    if rig.bottom <= rig.top:
+        return []
+    band = max(4, int(rig.height_px * 0.22))
+    scan_top = max(rig.top, rig.bottom - band)
+    best: list[tuple[int, int]] = []
+    for y in range(scan_top, rig.bottom):
+        runs = [(a, b) for a, b in _runs(rig.mask[y]) if b - a >= 2]
+        if len(runs) > len(best):
+            best = runs
+    if len(best) > max_legs:
+        widest = sorted(best, key=lambda run: run[1] - run[0], reverse=True)[:max_legs]
+        best = sorted(widest)
+    if len(best) >= 2:
+        return [(a + b - 1) / 2.0 for a, b in best]
+    return [rig.left + rig.width_px * 0.30, rig.left + rig.width_px * 0.70]
+
+
+def _leg_phase_map(rig: SpriteRig, xs: np.ndarray, action: str) -> np.ndarray:
+    """Per-pixel phase offset so each detected leg steps on its own beat."""
+    centres = detect_leg_columns(rig)
+    if len(centres) < 2:
+        return np.zeros_like(xs)
+    if len(centres) == 2 or action == "run":
+        # Two legs (or a trot): alternating diagonal pairs.
+        offsets = (0.0, math.pi)
+    else:
+        # Four-beat lateral walk: each leg a quarter cycle behind the last.
+        offsets = (0.0, math.pi / 2.0, math.pi, 3.0 * math.pi / 2.0)
+    phases = np.asarray([offsets[i % len(offsets)] for i in range(len(centres))])
+    nearest = np.argmin(np.abs(xs[..., None] - np.asarray(centres)), axis=-1)
+    return phases[nearest]
+
+
+def _quadruped_loop(
+    rig: SpriteRig,
+    action: str,
+    ys: np.ndarray,
+    xs: np.ndarray,
+    ny: np.ndarray,
+    phase: float,
+    params: dict[str, float],
+):
+    """Side-view gait: each detected leg column gets its own phase."""
+    leg = _leg_weight(rig, ny)
+    head = _head_weight(rig, ny)
+
+    if action == "crouch":
+        dx, dy = _scale_about(rig, ys, xs, 0.84, 1.06)
+        dy += -0.35 * math.sin(phase) * (1.0 - ny)
+        return dx, dy
+
+    if action in ("walk", "run"):
+        run = action == "run"
+        stride = params.get("stride", 2.0) * (1.6 if run else 1.0)
+        swing = np.sin(phase + _leg_phase_map(rig, xs, action))
+        dx = stride * swing * leg
+
+        lift = np.maximum(0.0, swing)
+        dy = -lift * (1.7 if run else 1.0) * leg
+
+        bob_amp = 1.5 if run else 0.75
+        dy += bob_amp * (0.5 - 0.5 * math.cos(2.0 * phase)) * (1.0 - leg * 0.75)
+        dy += -0.35 * math.sin(2.0 * phase + 0.5) * head
+        dx += (1.4 if run else 0.4) * (1.0 - ny) ** 1.2
+        if run:
+            flight = max(0.0, math.sin(2.0 * phase + math.pi / 2.0))
+            dy += -1.1 * flight * (1.0 - leg * 0.5)
+        return dx, dy
+
+    # Idle / AFK: the biped breathing rig reads fine on a horizontal body.
+    dx, dy = _biped_idle(rig, ys, xs, ny, phase, params.get("bob", 0.8))
+    if action == "afk":
+        dx += 0.7 * math.sin(phase) * (1.0 - ny)
+        dy += 0.35 * (1.0 - ny)
+    return dx, dy
 
 
 def _winged_loop(
@@ -665,7 +777,7 @@ def _palette_colors(palette_colors: Sequence[str] | np.ndarray | None) -> list[t
     order = np.argsort(lum)[::-1]
     bright = [tuple(int(v) for v in pal[i]) for i in order[:2]]
     mid = tuple(int(v) for v in pal[order[len(order) // 2]])
-    dark = tuple(int(v) for v in pal[order[0]])
+    dark = tuple(int(v) for v in pal[order[-1]])
     return [*bright, mid, dark]
 
 
@@ -779,12 +891,27 @@ def _render_frames(
     palette_colors: Sequence[str] | np.ndarray | None,
     params: dict[str, float],
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     num_frames = max(1, int(num_frames))
     if action not in ACTION_SPECS:
         raise ValueError(f"unknown action {action!r}; expected one of {', '.join(ALL_ACTIONS)}")
 
     rgba = base_img.convert("RGBA")
+    if canvas_size and canvas_size > 0:
+        # Shared action canvas: feet sit on one fixed pivot with room around the
+        # body for jumps, lunges and weapon arcs.  All actions use the same
+        # canvas, so frames are never trimmed or re-centred individually.
+        side = int(canvas_size)
+        px, py = pivot if pivot is not None else (0.5, 0.78)
+        canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        ox = int(round(px * side - rgba.width / 2.0))
+        oy = int(round(py * side - rgba.height))
+        ox = max(0, min(ox, side - rgba.width))
+        oy = max(0, min(oy, side - rgba.height))
+        canvas.paste(rgba, (ox, oy), rgba)
+        rgba = canvas
     arr = np.array(rgba)
     if rgba.width == 0 or rgba.height == 0 or not np.any(arr[:, :, 3]):
         return [Image.new("RGBA", rgba.size, (0, 0, 0, 0)) for _ in range(num_frames)]
@@ -806,6 +933,8 @@ def _render_frames(
         if loop:
             if rig.archetype == "winged":
                 dx, dy = _winged_loop(rig, action, ys, xs, ny, phase, params)
+            elif rig.archetype == "quadruped":
+                dx, dy = _quadruped_loop(rig, action, ys, xs, ny, phase, params)
             elif rig.archetype == "blob":
                 dx, dy = _blob_loop(rig, action, ys, xs, ny, phase, i, num_frames, params)
             else:
@@ -858,10 +987,19 @@ def animate_idle(
     bob_px: int = 1,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Breathing idle loop with a chest rise, gentle bob and head lag."""
     return _render_frames(
-        base_img, "idle", num_frames, palette_colors, {"bob": float(bob_px)}, archetype_hint=archetype_hint
+        base_img,
+        "idle",
+        num_frames,
+        palette_colors,
+        {"bob": float(bob_px)},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
     )
 
 
@@ -870,9 +1008,20 @@ def animate_afk(
     num_frames: int = 16,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Slow, relaxed away-from-keyboard sway."""
-    return _render_frames(base_img, "afk", num_frames, palette_colors, {"bob": 1.0}, archetype_hint=archetype_hint)
+    return _render_frames(
+        base_img,
+        "afk",
+        num_frames,
+        palette_colors,
+        {"bob": 1.0},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
+    )
 
 
 def animate_walk(
@@ -881,10 +1030,19 @@ def animate_walk(
     stride_px: int = 2,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Alternating stride with contact bobs, arm swing and a planted foot feel."""
     return _render_frames(
-        base_img, "walk", num_frames, palette_colors, {"stride": float(stride_px)}, archetype_hint=archetype_hint
+        base_img,
+        "walk",
+        num_frames,
+        palette_colors,
+        {"stride": float(stride_px)},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
     )
 
 
@@ -894,10 +1052,19 @@ def animate_run(
     stride_px: int = 3,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Fast run with forward lean, larger stride and airborne frames."""
     return _render_frames(
-        base_img, "run", num_frames, palette_colors, {"stride": float(stride_px)}, archetype_hint=archetype_hint
+        base_img,
+        "run",
+        num_frames,
+        palette_colors,
+        {"stride": float(stride_px)},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
     )
 
 
@@ -906,9 +1073,20 @@ def animate_crouch(
     num_frames: int = 6,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Compressed crouched stance with subtle breathing."""
-    return _render_frames(base_img, "crouch", num_frames, palette_colors, {}, archetype_hint=archetype_hint)
+    return _render_frames(
+        base_img,
+        "crouch",
+        num_frames,
+        palette_colors,
+        {},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
+    )
 
 
 def animate_jump(
@@ -916,9 +1094,20 @@ def animate_jump(
     num_frames: int = 10,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Full jump arc: anticipation, launch, apex, fall, landing squash and recovery."""
-    return _render_frames(base_img, "jump", num_frames, palette_colors, {}, archetype_hint=archetype_hint)
+    return _render_frames(
+        base_img,
+        "jump",
+        num_frames,
+        palette_colors,
+        {},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
+    )
 
 
 def animate_attack(
@@ -926,9 +1115,20 @@ def animate_attack(
     num_frames: int = 6,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Combat strike with anticipation, lunge, palette-locked slash arc and recovery."""
-    return _render_frames(base_img, "attack", num_frames, palette_colors, {}, archetype_hint=archetype_hint)
+    return _render_frames(
+        base_img,
+        "attack",
+        num_frames,
+        palette_colors,
+        {},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
+    )
 
 
 def animate_hurt(
@@ -936,9 +1136,20 @@ def animate_hurt(
     num_frames: int = 4,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Hit flash, upper-body knockback, shake and settle."""
-    return _render_frames(base_img, "hurt", num_frames, palette_colors, {}, archetype_hint=archetype_hint)
+    return _render_frames(
+        base_img,
+        "hurt",
+        num_frames,
+        palette_colors,
+        {},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
+    )
 
 
 def animate_death(
@@ -946,9 +1157,20 @@ def animate_death(
     num_frames: int = 7,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> list[Image.Image]:
     """Stagger, buckle, shear sideways and settle into a flat corpse pose."""
-    return _render_frames(base_img, "death", num_frames, palette_colors, {}, archetype_hint=archetype_hint)
+    return _render_frames(
+        base_img,
+        "death",
+        num_frames,
+        palette_colors,
+        {},
+        archetype_hint=archetype_hint,
+        canvas_size=canvas_size,
+        pivot=pivot,
+    )
 
 
 _ANIMATORS = {
@@ -969,6 +1191,8 @@ def generate_action_suite(
     actions: list[ActionType] | None = None,
     palette_colors: np.ndarray | None = None,
     archetype_hint: Archetype | None = None,
+    canvas_size: int | None = None,
+    pivot: tuple[float, float] | None = None,
 ) -> dict[str, list[Image.Image]]:
     """Generate the requested action states, using each action's recommended frame count."""
     target_actions = actions or list(ALL_ACTIONS)
@@ -981,8 +1205,20 @@ def generate_action_suite(
             num_frames=ACTION_SPECS[action].frames,
             palette_colors=palette_colors,
             archetype_hint=archetype_hint,
+            canvas_size=canvas_size,
+            pivot=pivot,
         )
     return suite
+
+
+def unique_frame_count(frames: Sequence[Image.Image]) -> int:
+    """Number of distinct frames; a cheap check that an action is not static."""
+    return len({frame.tobytes() for frame in frames})
+
+
+def action_events(action: str) -> tuple[tuple[int, str], ...]:
+    """Gameplay events (frame index, name) for an action; empty for ambient actions."""
+    return ACTION_EVENTS.get(action, ())  # type: ignore[arg-type]
 
 
 _HINT_WORDS: dict[Archetype, frozenset[str]] = {
@@ -1066,16 +1302,47 @@ def infer_archetype_hint(text: str) -> Archetype | None:
     return None
 
 
-def action_frame_durations(action: str, fps_override: int = 0) -> list[int]:
-    """Per-frame GIF duration in milliseconds for an action."""
+def _resample_weights(weights: Sequence[float], frame_count: int) -> list[float]:
+    if frame_count == len(weights):
+        return list(weights)
+    if frame_count <= 1 or not weights:
+        return [1.0 for _ in range(max(1, frame_count))]
+    last = len(weights) - 1
+    indices = [round(index * last / (frame_count - 1)) for index in range(frame_count)]
+    return [weights[index] for index in indices]
+
+
+def action_timing_durations(action: str, frame_count: int, fps_override: int = 0) -> list[int]:
+    """Per-frame durations for an arbitrary frame count (procedural or video)."""
     spec = ACTION_SPECS.get(action)  # type: ignore[arg-type]
     if spec is None:
         raise ValueError(f"unknown action {action!r}")
     fps = fps_override if fps_override and fps_override > 0 else spec.fps
-    weights = spec.weights or tuple(1.0 for _ in range(spec.frames))
-    total = spec.frames * 1000.0 / fps
-    durations = [max(20, int(round(w / sum(weights) * total))) for w in weights]
-    return durations
+    weights = _resample_weights(spec.weights or tuple(1.0 for _ in range(spec.frames)), frame_count)
+    total = frame_count * 1000.0 / fps
+    return [max(20, int(round(weight / sum(weights) * total))) for weight in weights]
+
+
+def action_frame_durations(action: str, fps_override: int = 0) -> list[int]:
+    """Per-frame GIF duration in milliseconds for an action at its tuned frame count."""
+    spec = ACTION_SPECS.get(action)  # type: ignore[arg-type]
+    if spec is None:
+        raise ValueError(f"unknown action {action!r}")
+    return action_timing_durations(action, spec.frames, fps_override)
+
+
+def animation_events(action: str, frame_count: int) -> list[dict[str, Any]]:
+    """Scale gameplay events onto a clip with a different frame count."""
+    spec = ACTION_SPECS.get(action)  # type: ignore[arg-type]
+    if spec is None:
+        raise ValueError(f"unknown action {action!r}")
+    if frame_count <= 1:
+        return [{"frame": 0, "name": name} for _frame, name in ACTION_EVENTS.get(action, ())]
+    last_spec = max(1, spec.frames - 1)
+    return [
+        {"frame": round(frame * (frame_count - 1) / last_spec), "name": name}
+        for frame, name in ACTION_EVENTS.get(action, ())
+    ]
 
 
 def action_fps(action: str, fps_override: int = 0) -> float:

@@ -15,7 +15,8 @@ SpriteFXGen is a local-first sprite generation, procedural visual effects, and t
 7. [Provider Subsystems](#7-provider-subsystems)
 8. [Imaging & Normalization Pipeline](#8-imaging--normalization-pipeline)
 9. [Atlas Packing & Extrusion](#9-atlas-packing--extrusion)
-10. [Review & Visual Triage Subsystem](#10-review--visual-triage-subsystem)
+10. [Video Animation Backend (Wan 2.2)](#video-animation-backend-wan-22)
+11. [Review & Visual Triage Subsystem](#10-review--visual-triage-subsystem)
 11. [Attribution & License Guardrails](#11-attribution--license-guardrails)
 12. [Game Engine Integration](#12-game-engine-integration)
 13. [Configuration Reference](#13-configuration-reference)
@@ -409,7 +410,35 @@ For every action the pipeline writes:
 The Aseprite atlas export preserves per-frame durations and emits one `frameTag` per action (`<asset>-idle`, `<asset>-run`, …).
 
 ### Variant auto-selection (`quality.py`)
-After normalization, `score_variants` scores each generated variant on canvas coverage, bounding-box fill, largest connected component, stray-pixel ratio, silhouette symmetry, colour count and edge margin. `pick_best_variant` chooses the highest score deterministically; the winner is stored as `meta.selected_variant` and used for `preview.gif`, animation, and atlas export.
+After normalization, `score_variants` scores each generated variant on canvas coverage, bounding-box fill, largest connected component, stray-pixel ratio, colour count and edge margin. For side-view characters (`humanoid`, `quadruped`, `winged`), symmetry is dropped and separated-leg plus grounded-feet terms are added; the top three are stored in `meta.candidate_ranking`. `pick_best_variant`/`rank_variants` choose deterministically; the winner is stored as `meta.selected_variant` and used for `preview.gif`, animation, and atlas export. A human can override it with `sfxg select` or the dashboard candidate strip.
+
+---
+
+## Video Animation Backend (Wan 2.2)
+
+`pipeline.animate_asset(..., backend="video")` replaces procedural frames with a local
+**Wan 2.2 TI2V-5B** clip (Apache 2.0). The still is nearest-neighbour upscaled onto a flat
+magenta key background, animated at 480p with 4n+1 frames, then processed by
+`spritefxgen/imaging/video.py`:
+
+1. `key_out_background` removes the flat key colour.
+2. `pixelize_frames` crops every frame to one shared square and downsamples on one grid with
+   `k_centroid_downscale`, then locks the master palette.
+3. `register_frames` applies a single global offset so the median foot pivot lands on
+   `(0.5, 0.78)` while preserving intended vertical motion.
+4. `remove_flicker` drops isolated single-frame speckles.
+5. `find_loop_segment` picks the contiguous segment with the smallest seam.
+6. `select_key_poses` returns contacts/passings for locomotion and anticipation/strike/
+   impact/recovery for attacks.
+
+Raw frames and per-frame hashes live in `assets/<id>/raw/<action>/clip.json`. Regen uses
+`backend="replay"` to rebuild those frames without a GPU. If the model is unavailable or a
+clip fails, the action falls back to the procedural backend and the fallback is recorded in
+`meta.actions.<action>.backend`.
+
+Measured on an RTX 3080 (10 GB budget): 480×480, 49 frames, 20 steps, **6.88 GB peak VRAM**,
+69 s load + 188 s generation. `animation.event_fx` can map event names to pixelfx effects
+(for example `{"hit": "impacts/hit-spark"}`), composited at the event frame.
 
 ---
 

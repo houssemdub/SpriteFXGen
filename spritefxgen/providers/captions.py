@@ -278,13 +278,35 @@ def _indefinite(subject: str) -> str:
     return ("An " if subject[:1].lower() in "aeiou" else "A ") + subject
 
 
+_SIDE_VIEW_KEYWORDS = (QUADRUPED_KEYWORDS | WINGED_KEYWORDS | CREATURE_KEYWORDS) - BLOB_KEYWORDS
+
+
+def _wants_side_view(prompt: str) -> bool:
+    words = set(re.findall(r"[a-z0-9]+", prompt.lower()))
+    return bool(words & _SIDE_VIEW_KEYWORDS)
+
+
+def _ensure_side_view(text: str, prompt: str) -> str:
+    """Animation rigs assume a right-facing side view; enforce it in Ollama output too."""
+    if not _wants_side_view(prompt):
+        return text
+    lowered = text.lower()
+    if "side view" in lowered or "from the side" in lowered:
+        return text
+    addition = " The subject is shown in a full side view, facing to the right, with its limbs held clear of the torso."
+    if _word_count(text + addition) <= 200:
+        return text + addition
+    return text
+
+
 def _quadruped_caption(subject: str, colors: str, rng: random.Random) -> list[str]:
     return [
-        f"{_indefinite(subject)} stands on four slender legs in the centre of the frame, shown from the side.",
+        f"{_indefinite(subject)} stands on four slender legs in the centre of the frame, "
+        "shown from the side and facing to the right.",
         "The head is at the front of the body, with two pointed ears, bright eyes and a narrow muzzle.",
         "The neck slopes down into a lean, level back that runs straight toward the hindquarters.",
         "The chest is deep and the belly tucks up slightly before the hips.",
-        "Four long legs support the body, with the front pair and the back pair clearly separated.",
+        "Four long legs support the body, with clear gaps between the legs and between the legs and the torso.",
         "Each paw ends in small dark claws and rests flat on the ground.",
         "A long bushy tail sweeps out behind the body and curves upward at the tip.",
         "The whole animal is visible, centred and filling most of the frame width.",
@@ -298,12 +320,13 @@ def _quadruped_caption(subject: str, colors: str, rng: random.Random) -> list[st
 
 def _winged_caption(subject: str, colors: str, rng: random.Random) -> list[str]:
     return [
-        f"{_indefinite(subject)} hovers in the centre of the frame with both wings spread wide.",
+        f"{_indefinite(subject)} hovers in the centre of the frame with both wings spread wide, "
+        "shown from the side and facing to the right.",
         "The head sits at the top of the body, with two bright eyes, a short muzzle and upright ears or horns.",
         "The torso is compact and rounded, narrowing toward the hips.",
         "Two broad wings extend from the shoulders, their membranes stretched between clear dark fingers.",
         "The wing edges are scalloped, with the longest fingers reaching toward the sides of the frame.",
-        "Two small clawed feet hang below the body, tucked close together.",
+        "Two small clawed feet hang below the body, clearly separated from the torso and tucked close together.",
         "The whole creature is centred and fills most of the frame width without touching the edges.",
         "The whole subject is visible with a clear margin on every side and nothing cut off.",
         "The background is transparent.",
@@ -340,17 +363,18 @@ def _blob_caption(subject: str, colors: str, rng: random.Random) -> list[str]:
 def _creature_caption(subject: str, colors: str, rng: random.Random) -> list[str]:
     pose = rng.choice(
         [
-            "stands upright in the centre of the frame, facing directly forward",
-            "stands squarely in the middle of the frame in a calm, grounded pose",
-            "rests in a stable upright stance, angled slightly toward the viewer",
+            "stands upright in the centre of the frame, shown in a full side view and facing to the right",
+            "stands squarely in the middle of the frame in a calm, grounded side view facing to the right",
+            "rests in a stable upright stance, shown from the side with the body turned to the right",
         ]
     )
     sentences = [
         f"{_indefinite(subject)} {pose}.",
         "The head sits at the top of the body, with a clearly defined face, two bright eyes and a strong brow.",
         "The shoulders are broad and the torso is compact, tapering toward a narrow waist.",
-        "Both arms hang naturally at the sides, ending in small hands with visible fingers.",
-        "Two sturdy legs support the body, and both feet are planted flat on the ground.",
+        "Both arms hang at the sides but are held slightly away from the torso, "
+        "ending in small hands with visible fingers.",
+        "Two sturdy legs support the body, with a clear gap between them and both feet planted flat on the ground.",
         "The full silhouette is clean and readable against the empty space around it.",
         "The subject is centred and fills roughly two thirds of the frame height, with even space on both sides.",
         "The whole subject is visible with a clear margin on every side and nothing cut off.",
@@ -479,7 +503,7 @@ def generate_offline_caption(
     else:
         sentences = _item_caption(subject, colors, rng)
 
-    return _fit_word_count(sentences, rng)
+    return _ensure_side_view(_fit_word_count(sentences, rng), prompt)
 
 
 def expand_caption(
@@ -510,7 +534,7 @@ def expand_caption(
                 if finalize is not None:
                     cleaned = finalize(raw_text, transparent=True)
                     if cleaned and len(cleaned.split()) >= 80:
-                        return cleaned
+                        return _ensure_side_view(cleaned, prompt)
         except Exception:
             # Fall back silently to offline generator
             pass

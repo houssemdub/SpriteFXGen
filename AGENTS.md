@@ -16,7 +16,10 @@ Load the matching `skills/*/SKILL.md` before caption writing, effect authoring, 
    each batch (`del pipe; torch.cuda.empty_cache()` or vendor-provided unload). Ollama
    vision runs only *after* generation unloads. Budget: 10 GB VRAM, never co-load.
 3. **Reproducibility.** `assets.meta_json` stores provider, full caption, seed, palette
-   hash, and all params. `sfxg regen <id>` must be byte-identical. All randomness seeded;
+   hash, and all params. `sfxg regen <id>` must be byte-identical. Procedural actions are
+   re-rendered from metadata; video actions replay the stored raw clip frames under
+   `assets/<id>/raw/<action>/` (with hashes). Cross-machine video generation is not
+   byte-identical — the stored clip is the anchor. All randomness seeded;
    no wall-clock or unseeded RNG anywhere in generation or effects.
 4. **Safety.** `subprocess` with list args, never `shell=True`. Asset ids:
    `^[a-z0-9]+(-[a-z0-9]+)*$`; fx ids allow exactly one `category/name` slash. Resolve
@@ -55,11 +58,20 @@ pip install -e .[dev]        # typer fastapi uvicorn pillow numpy rectpack httpx
 
 sfxg doctor                  # environment + vendor + weights check
 sfxg add "ember fox" --size 64 --provider rdflow --animate
-sfxg animate <id> --actions all          # nine tuned states, auto-rigged
+sfxg animate <id> --actions all          # nine tuned states, procedural rig
+sfxg animate <id> --actions walk --backend video --video-provider wan  # local Wan 2.2
 pytest -m "not gpu"          # default suite — must pass CPU-only, uses fake provider
 pytest -m gpu                # real generation gates, this machine only
 ruff check . && ruff format --check .
 sfxg serve                   # dashboard
+```
+
+### Wan 2.2 video backend setup
+```bash
+hf download Wan-AI/Wan2.2-TI2V-5B-Diffusers --local-dir vendor/wan2.2-ti2v-5b
+pip install diffusers==0.43.0 accelerate ftfy
+# configure project.json: animation.backend = "video", animation.video.model = "vendor/wan2.2-ti2v-5b"
+# 480p, 49 frames, 20 steps with sequential CPU offload fits the 10 GB budget (~30 GB disk).
 ```
 
 ## Code style
