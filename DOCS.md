@@ -158,7 +158,7 @@ sfxg add <PROMPT> [OPTIONS]
 - `--provider <fake|rdflow>`: Diffusion provider override (default: configured in `project.json`).
 - `--caption <TEXT>`: Explicit 120–200 word caption overriding the automated caption expander.
 - `--outline`: Apply a 1px dark contour outline to the sprite.
-- `--animate / --no-animate`: Auto-synthesize action state animations (`idle`, `walk`, `attack`, `hurt`, `death`).
+- `--animate / --no-animate`: Auto-synthesize the full nine-state action suite after generation.
 
 ---
 
@@ -167,8 +167,8 @@ Synthesize smooth procedural pixel-art animations from any base sprite.
 ```bash
 sfxg animate <ASSET_ID> [OPTIONS]
 ```
-- `--actions <idle,walk,attack,hurt,death|all>`: Action states to synthesize (default: `"all"`).
-- `--fps <INT>`: Playback frames per second (default: `10`).
+- `--actions <idle,afk,walk,run,crouch,jump,attack,hurt,death|all>`: Action states to synthesize (default: `"all"`).
+- `--fps <INT>`: Override every action's playback rate; `0` (default) uses each action's tuned timing.
 
 ---
 
@@ -367,21 +367,49 @@ Unlike standard bilinear or bicubic resampling which blend colors and introduce 
 
 ## 9. Procedural Pixel-Art Animation Engine (`animator.py`)
 
-A standalone sprite is given lifelike organic movement using mathematical pixel-grid transformations that preserve pixel sharpness and master palette locking.
+The engine treats a still sprite as a deformable pixel volume. It infers a lightweight rig from the alpha silhouette, classifies the subject, and then *inverse-warps* the original pixels through smooth displacement fields. Every destination pixel samples the source image backwards with nearest-neighbour lookup, so limbs and wings never tear, holes never open, and output stays on the pixel grid. No wall clock or unseeded randomness is used, and every frame is re-snapped to the master palette.
 
-### Action State Specifications
-1. **`idle` (Breathing & Subtle Bob):**
-   - Applies a sinusoidal vertical wave displacement coupled with chest breathing expansion.
-   - Feet remain anchored to the floor while upper torso and head oscillate organically.
-   - Automatically replaces erratic multi-seed preview GIFs with smooth breathing motion.
-2. **`walk` (Cyclic 8-Frame Stride):**
-   - Rhythmic alternating foot displacement with torso drop on contact frames and forward/backward body tilt.
-3. **`attack` (6-Frame Combat Strike):**
-   - Anticipation windup (pulling back -3px), explosive forward lunge (+5px), dynamic pixelated slash arc particles on impact, and recoil recovery.
-4. **`hurt` (4-Frame Impact Reaction):**
-   - Frame 0 white/palette hit flash, -3px backward knockback jolt, vertical shake, and ease back into resting stance.
-5. **`death` (7-Frame Dramatic Collapse):**
-   - Hit stagger, knees buckling downward (40% vertical squash), ground contact, and settling flat on the ground.
+### Auto-rig inference (`analyze_sprite`)
+- Locates the silhouette bounding box, then finds the **neck** (narrowest upper row) and **hip** (narrowest lower-middle row).
+- Measures head span and torso core width, then categorises the subject as **humanoid**, **winged**, **quadruped**, or **blob**:
+  - *Winged:* wide aspect with balanced left/right lateral masses extending over many rows.
+  - *Quadruped:* wide aspect or three-plus separate leg columns near the ground.
+  - *Humanoid:* tall silhouette with two feet.
+  - *Blob:* compact, rounded masses (slimes, bottles, props).
+- A subject-word hint (`infer_archetype_hint`) can override the geometric guess from captions such as "fox", "harpy" or "slime"; the resulting archetype is stored in `meta_json`.
+
+### Deformation model
+- Smooth weight fields (`head`, `torso`, `legs`, `lateral`, `wing`) ramp to zero at joints, so neighbouring rows cannot separate.
+- Motions are authored as displacement equations (bob, sway, lean, stride, lift, flap, squash/stretch) and one-shot keyframe tracks with smoothstep easing.
+- Garnish (slash crescents, impact stars, shock rings, wind streaks, landing dust) is drawn with the brightest palette entries, then palette-snapped.
+- The palette-aware hurt flash uses the brightest master-palette colour (plain white when no palette is supplied).
+
+### Action catalogue and tuned timing
+| Action | Frames | FPS | Loop | Description |
+|---|---|---|---|---|
+| `idle` | 8 | 8 | yes | Chest rise, gentle bob, head lag, arm drift |
+| `afk` | 16 | 6 | yes | Slow relaxed sway and slouch |
+| `walk` | 8 | 12 | yes | Alternating stride, contact bobs, arm swing, forward lean |
+| `run` | 8 | 16 | yes | Longer stride, bigger bob, airborne passing frames |
+| `crouch` | 6 | 8 | yes | Ground-anchored compression with subtle breathing |
+| `jump` | 10 | 12 | no | Anticipation, launch stretch, apex, fall, landing squash, recover |
+| `attack` | 8 | 14 | no | Anticipation, upper-body lunge, slash/shock/wind effect, recovery |
+| `hurt` | 5 | 14 | no | Palette flash, knockback, shake, settle |
+| `death` | 9 | 10 | no | Stagger, buckle, shear fall, dust, flat rest |
+
+Winged creatures flap through idle/walk/run and fold their wings when crouching. Quadrupeds use a front/back leg gait. Blobs use squash-and-stretch hops. One-shot actions use per-frame duration weights so anticipation and impact frames hold longer.
+
+### Pipeline artifacts
+For every action the pipeline writes:
+- `actions/<action>/00.png…` — individual frames
+- `anim_<action>.gif` — tuned per-frame GIF at 2× nearest-neighbour
+- `anim_<action>_sheet_1x.png` / `_3x.png` — horizontal filmstrip
+- `meta_json.actions.<action>` — frames, fps, average duration, per-frame durations, loop flag, note and artifact paths
+
+The Aseprite atlas export preserves per-frame durations and emits one `frameTag` per action (`<asset>-idle`, `<asset>-run`, …).
+
+### Variant auto-selection (`quality.py`)
+After normalization, `score_variants` scores each generated variant on canvas coverage, bounding-box fill, largest connected component, stray-pixel ratio, silhouette symmetry, colour count and edge margin. `pick_best_variant` chooses the highest score deterministically; the winner is stored as `meta.selected_variant` and used for `preview.gif`, animation, and atlas export.
 
 ---
 

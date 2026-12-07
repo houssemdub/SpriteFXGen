@@ -373,15 +373,20 @@ def edit(
 @app.command()
 def animate(
     asset_id: str = typer.Argument(..., help="Asset ID to animate."),
-    actions: str = typer.Option("all", "--actions", help="Actions: idle,walk,attack,hurt,death or 'all'."),
-    fps: int = typer.Option(10, "--fps", help="Animation playback speed in FPS."),
+    actions: str = typer.Option(
+        "all",
+        "--actions",
+        help="Actions: idle,afk,walk,run,crouch,jump,attack,hurt,death or 'all'.",
+    ),
+    fps: int = typer.Option(0, "--fps", help="Override playback FPS for every action (0 = tuned per action)."),
 ) -> None:
-    """Synthesize living procedural pixel-art animations (idle, walk, attack, hurt, death)."""
+    """Synthesize living procedural animations: idle, afk, walk, run, crouch, jump, attack, hurt, death."""
     from . import pipeline
+    from .imaging.animator import ALL_ACTIONS
 
     ws = _ws()
     if actions == "all":
-        act_list = ["idle", "walk", "attack", "hurt", "death"]
+        act_list: list[str] = list(ALL_ACTIONS)
     else:
         act_list = [a.strip() for a in actions.split(",") if a.strip()]
 
@@ -392,8 +397,13 @@ def animate(
         raise typer.Exit(1) from exc
 
     typer.echo(f"synthesized animations for {asset.id}:")
+    typer.echo(f"  rig: {asset.meta.get('archetype', 'unknown')}")
     for act, info in asset.meta.get("actions", {}).items():
-        typer.echo(f"  - {act:<8}: {info['frames']} frames ({info['duration_ms']}ms/frame)")
+        loop = "loop" if info.get("loop") else "one-shot"
+        typer.echo(
+            f"  - {act:<8}: {info['frames']} frames @ {info['fps']:g} fps "
+            f"({info['duration_ms']}ms avg, {loop})  {info.get('gif', '')}"
+        )
 
 
 if __name__ == "__main__":

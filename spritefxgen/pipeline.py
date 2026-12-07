@@ -11,11 +11,20 @@ from typing import Any
 from PIL import Image
 
 from . import config, credits, db
-from .imaging.animator import animate_idle, generate_action_suite
+from .imaging.animator import (
+    ACTION_SPECS,
+    ALL_ACTIONS,
+    action_fps,
+    action_frame_durations,
+    analyze_sprite,
+    generate_action_suite,
+    infer_archetype_hint,
+)
 from .imaging.contactsheet import make_contact_sheet, save_gif
 from .imaging.normalize import normalize_sprite
 from .imaging.packer import FrameInput, pack_atlas
 from .imaging.palette import palette_hash, parse_palette
+from .imaging.quality import pick_best_variant, score_variants
 from .providers.base import AssetSpec, GeneratedImage, Provider
 from .providers.captions import expand_caption
 from .providers.fake import FakeProvider
@@ -174,9 +183,18 @@ def run_add_still(
         c3 = make_contact_sheet(normalized_images, scale=3)
         c3.save(asset_dir / "contact_3x.png")
 
+        # Deterministically pick the cleanest silhouette as the hero variant.
+        quality_scores = score_variants(normalized_images)
+        selected_variant = pick_best_variant(normalized_images)
+        selected_image = normalized_images[selected_variant]
+
         # Synthesize organic breathing idle motion for preview.gif so the sprite feels alive!
-        idle_frames = animate_idle(normalized_images[0], palette_colors=pal_arr)
-        save_gif(idle_frames, asset_dir / "preview.gif", duration_ms=100)
+        idle_frames = generate_action_suite(selected_image, actions=["idle"], palette_colors=pal_arr)["idle"]
+        save_gif(
+            idle_frames,
+            asset_dir / "preview.gif",
+            duration_ms=action_frame_durations("idle"),
+        )
 
         # Update metadata
         meta: dict[str, Any] = {
@@ -191,6 +209,9 @@ def run_add_still(
             "palette_id": "master",
             "palette_hash": pal_hash,
             "variant_hashes": variant_hashes,
+            "selected_variant": selected_variant,
+            "quality_scores": quality_scores,
+            "archetype": analyze_sprite(selected_image, archetype_hint=infer_archetype_hint(prompt)).archetype,
         }
 
         # Step 3: Normalizing -> Review
@@ -337,9 +358,13 @@ def animate_asset(
     ws: config.Workspace,
     asset_id: str,
     actions: list[str] | None = None,
-    fps: int = 10,
+    fps: int = 0,
 ) -> db.Asset:
-    """Synthesize complete action state animations (idle, walk, attack, hurt, death) for an asset."""
+    """Synthesize living procedural action animations for an asset.
+
+    ``fps=0`` (the default) uses each action's tuned playback rate.  A positive
+    value overrides every action for previews or engine-specific timing.
+    """
     aid = config.validate_asset_id(asset_id)
     conn = db.init_db(ws.db_path)
     asset = db.get_asset(conn, aid)
@@ -348,7 +373,10 @@ def animate_asset(
         raise ValueError(f"asset not found: {aid}")
 
     asset_dir = ws.resolve(asset.path)
-    var_file = asset_dir / "00.png"
+    selected = int(asset.meta.get("selected_variant", 0))
+    var_file = asset_dir / f"{selected:02d}.png"
+    if not var_file.is_file():
+        var_file = asset_dir / "00.png"
     if not var_file.is_file():
         pngs = [
             p
@@ -362,14 +390,14 @@ def animate_asset(
 
     base_img = Image.open(var_file).convert("RGBA")
     pal_arr = parse_palette(ws.colors())
+    target_actions = actions or list(ALL_ACTIONS)
+    hint = infer_archetype_hint(f"{asset.name} {asset.meta.get('prompt', '')}")
 
-    suite = generate_action_suite(base_img, actions=actions, palette_colors=pal_arr)
+    suite = generate_action_suite(base_img, actions=target_actions, palette_colors=pal_arr, archetype_hint=hint)
 
     actions_meta = asset.meta.get("actions", {})
     actions_dir = asset_dir / "actions"
     actions_dir.mkdir(parents=True, exist_ok=True)
-
-    dur = 1000 // fps if fps > 0 else 100
 
     for act_name, frame_list in suite.items():
         act_dir = actions_dir / act_name
@@ -378,21 +406,40 @@ def animate_asset(
         for idx, f in enumerate(frame_list):
             f.save(act_dir / f"{idx:02d}.png")
 
+        durations = action_frame_durations(act_name, fps)
         gif_path = asset_dir / f"anim_{act_name}.gif"
-        save_gif(frame_list, gif_path, duration_ms=dur)
+        save_gif(frame_list, gif_path, duration_ms=durations)
 
+        sheet_1x = make_contact_sheet(frame_list, scale=1)
+        sheet_3x = make_contact_sheet(frame_list, scale=3)
+        sheet_1x.save(asset_dir / f"anim_{act_name}_sheet_1x.png")
+        sheet_3x.save(asset_dir / f"anim_{act_name}_sheet_3x.png")
+
+        spec = ACTION_SPECS[act_name]
         actions_meta[act_name] = {
             "frames": len(frame_list),
-            "duration_ms": dur,
+            "fps": action_fps(act_name, fps),
+            "duration_ms": int(round(sum(durations) / len(durations))),
+            "frame_durations_ms": durations,
+            "loop": spec.loop,
+            "note": spec.note,
             "gif": f"anim_{act_name}.gif",
+            "sheet_1x": f"anim_{act_name}_sheet_1x.png",
+            "sheet_3x": f"anim_{act_name}_sheet_3x.png",
         }
 
-    # If idle was generated, update the primary preview.gif
+    # If idle was generated, update the primary preview.gif with tuned timing.
     if "idle" in suite:
-        save_gif(suite["idle"], asset_dir / "preview.gif", duration_ms=dur)
+        save_gif(
+            suite["idle"],
+            asset_dir / "preview.gif",
+            duration_ms=action_frame_durations("idle", fps),
+        )
 
     meta = asset.meta
     meta["actions"] = actions_meta
+    meta["archetype"] = analyze_sprite(base_img, archetype_hint=hint).archetype
+    meta.setdefault("selected_variant", selected)
     db.update_asset(conn, aid, meta_json=json.dumps(meta))
     updated_asset = db.get_asset(conn, aid)
     conn.close()
@@ -463,8 +510,9 @@ def export_atlas(
                     act_dir = asset_dir / "actions" / act_name
                     if act_dir.is_dir():
                         act_pngs = sorted(act_dir.glob("*.png"))
-                        dur = int(act_info.get("duration_ms", 100))
+                        durations = act_info.get("frame_durations_ms") or [int(act_info.get("duration_ms", 100))]
                         for f_idx, p in enumerate(act_pngs):
+                            dur = int(durations[f_idx]) if f_idx < len(durations) else int(durations[-1])
                             frames.append(
                                 FrameInput(
                                     id=f"{asset.id}-{act_name} {f_idx}",

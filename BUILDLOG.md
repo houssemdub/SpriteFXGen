@@ -201,3 +201,64 @@ Address erratic multi-seed preview transitions by implementing a dedicated pixel
 4. **Acceptance Testing:**
    - Added `tests/acceptance/test_animator.py` (3 passed).
    - Full test suite: 22 passed in 46s. Clean ruff formatting.
+
+---
+
+## Post-M7 Enhancement v2: Auto-Rig Animation Engine & Generation Quality
+### Why
+The first procedural engine moved rectangular bands of pixels. On wide creatures it slid the
+lower half sideways, on wingless/legless silhouettes it produced foot-sliding, and the attack
+arc floated away from the body. The sprite library also always showed variant `00.png`, even
+when a later seed had a cleaner silhouette.
+
+### 1. Silhouette-aware animation engine (`imaging/animator.py`)
+- `analyze_sprite()` infers neck, hip, shoulder, head span and body core from the alpha mask, then
+  classifies **humanoid / winged / quadruped / blob** using lateral wing masses, foot-column counts
+  and aspect ratio. `infer_archetype_hint()` lets caption words (fox, harpy, knight, slime) resolve
+  ambiguous silhouettes; a winged knight is still detected as winged from its lateral mass.
+- All motion is applied with an **inverse warp**: every destination pixel samples the source image
+  backwards with nearest-neighbour lookup. Joint-weighted displacement fields (head, torso, legs,
+  lateral, wing) ramp to zero at seams, so limbs never tear and no holes appear.
+- Nine actions with tuned frame counts, FPS, loop flags and per-frame duration weights:
+  `idle` (8/8), `afk` (16/6), `walk` (8/12), `run` (8/16), `crouch` (6/8), `jump` (10/12),
+  `attack` (8/14), `hurt` (5/14), `death` (9/10).
+- Archetype-specific motion: chest-rise breathing and stride for humanoids, wing beats and hover
+  for winged creatures, front/back leg gait for quadrupeds, squash-and-stretch hops for blobs.
+- Palette-locked garnish: slash crescents, impact stars, shock rings, wind streaks and landing dust
+  drawn from the brightest palette entries. Hurt flash uses the brightest palette colour (white
+  fallback for palette-less callers).
+- One-shots use smoothstep keyframe tracks so jump/attack/death read as animation rather than
+  teleporting poses.
+
+### 2. Generation quality
+- New `imaging/quality.py` scores every normalized variant on coverage, bbox fill, connectedness,
+  stray pixels, symmetry, colour count and edge margin. `pick_best_variant()` deterministically picks
+  the hero; `meta.selected_variant` + `meta.quality_scores` are stored.
+- `preview.gif`, animation and atlas export now all use the selected variant.
+- Rewrote `providers/captions.py` to follow the vendor's PROMPTING.md order and restrictions:
+  120-200 word plain prose, subject → parts → pose → framing → transparent background → rendering,
+  no forbidden words ("pixel art", "sprite", "image", "64x64"), palette colours named in plain words,
+  dedicated humanoid / quadruped / winged / weapon / container / building / item templates, and
+  deterministic seed-based variation.
+- `run_add_still` passes the seed into caption expansion, so regen keeps byte-identical output.
+
+### 3. Pipeline, CLI, API and dashboard
+- Each action writes `actions/<act>/NN.png`, `anim_<act>.gif` (per-frame durations), and
+  `anim_<act>_sheet_1x.png` / `_3x.png` filmstrips. `meta.actions.<act>` records frames, fps,
+  average + per-frame durations, loop flag, note and artifact paths.
+- Aseprite atlas export preserves per-frame durations and emits all nine action tags.
+- CLI `sfxg animate <id> --actions all --fps 0` (0 = tuned per action); `sfxg add --animate` now
+  generates the full suite.
+- API `AnimateRequest` defaults to all actions with tuned timing; `GenerateRequest.animate` runs the
+  suite immediately; `GET /api/actions` exposes the catalogue.
+- Dashboard Action Studio has nine pills, rig badge, timing line and a one-click 3× sprite-sheet
+  link. Cards show the inferred rig, action count and auto-pick quality. The Generate tab can
+  synthesize actions after generation.
+
+### 4. Verification
+- `pytest -m "not gpu"`: 23 passed. Added coverage for all nine actions, determinism, palette lock,
+  per-action timing/loop flags, rig inference, archetype hints, quality picking, filmstrips and
+  per-frame atlas durations.
+- `ruff check` and `ruff format --check`: clean.
+- Real RD Flow showcases generated on the RTX 3080 with the new captions and rig hints:
+  `arcane-knight` (winged), `ember-fox` (quadruped), `storm-harpy` (winged), `moss-slime` (blob).

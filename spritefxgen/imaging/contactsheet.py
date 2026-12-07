@@ -52,10 +52,14 @@ def make_preview_gif(
 def save_gif(
     images: Sequence[Image.Image],
     out_path: Path,
-    duration_ms: int = 100,
+    duration_ms: int | Sequence[int] = 100,
     scale: int = 2,
 ) -> Path:
-    """Save an animated GIF from a sequence of images."""
+    """Save an animated GIF from a sequence of images.
+
+    ``duration_ms`` may be one value for every frame or a per-frame sequence,
+    which lets anticipation/impact frames hold longer than the rest.
+    """
     if not images:
         raise ValueError("no images to save GIF")
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,6 +67,12 @@ def save_gif(
         img.resize((img.width * scale, img.height * scale), resample=Image.Resampling.NEAREST).convert("RGBA")
         for img in images
     ]
+    if isinstance(duration_ms, int):
+        durations: int | list[int] = duration_ms
+    else:
+        durations = [int(d) for d in duration_ms]
+        if len(durations) != len(scaled):
+            durations = durations[0] if durations else 100
     if len(scaled) == 1:
         scaled[0].save(out_path, format="GIF")
     else:
@@ -71,7 +81,7 @@ def save_gif(
             format="GIF",
             save_all=True,
             append_images=scaled[1:],
-            duration=duration_ms,
+            duration=durations,
             loop=0,
             disposal=2,
         )

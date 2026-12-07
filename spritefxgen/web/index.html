@@ -567,6 +567,10 @@
               <option value="rdflow">RD Flow 64 (Local Diffusion)</option>
             </select>
           </div>
+          <div class="form-group" style="flex-direction: row; align-items: center; gap: 8px;">
+            <input type="checkbox" id="gen-animate" checked>
+            <label for="gen-animate" style="margin: 0; cursor: pointer;">Synthesize all 9 action states after generation</label>
+          </div>
           <div class="form-group">
             <div style="display: flex; justify-content: space-between; align-items: center;">
               <label>Detailed Caption (120–200 words)</label>
@@ -640,16 +644,25 @@
               <button class="btn btn-primary btn-sm" id="btn-synthesize-actions" onclick="synthesizeActionsForCurrent()">⚡ Synthesize All Actions</button>
             </div>
             <div id="action-state-pills" style="display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap;">
-              <button class="btn btn-sm btn-outline active action-pill" data-act="idle" onclick="switchActionState('idle')">Idle (Breathing)</button>
-              <button class="btn btn-sm btn-outline action-pill" data-act="walk" onclick="switchActionState('walk')">Walk (Stride)</button>
-              <button class="btn btn-sm btn-outline action-pill" data-act="attack" onclick="switchActionState('attack')">Attack (Strike)</button>
-              <button class="btn btn-sm btn-outline action-pill" data-act="hurt" onclick="switchActionState('hurt')">Hurt (Recoil)</button>
-              <button class="btn btn-sm btn-outline action-pill" data-act="death" onclick="switchActionState('death')">Death (Collapse)</button>
+              <button class="btn btn-sm btn-outline active action-pill" data-act="idle" onclick="switchActionState('idle')">Idle</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="afk" onclick="switchActionState('afk')">AFK</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="walk" onclick="switchActionState('walk')">Walk</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="run" onclick="switchActionState('run')">Run</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="crouch" onclick="switchActionState('crouch')">Crouch</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="jump" onclick="switchActionState('jump')">Jump</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="attack" onclick="switchActionState('attack')">Attack</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="hurt" onclick="switchActionState('hurt')">Hurt</button>
+              <button class="btn btn-sm btn-outline action-pill" data-act="death" onclick="switchActionState('death')">Death</button>
             </div>
             <div class="viewer-canvas-box" style="height: 180px; max-width: 320px; margin: 0 auto;">
               <img id="review-action-img" src="" alt="Action Animation" style="max-height: 140px;">
             </div>
             <div id="action-status-msg" style="text-align: center; font-size: 12px; color: var(--text-muted); margin-top: 8px;"></div>
+            <div style="display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap;">
+              <span id="action-rig-badge" style="font-size: 11px; color: var(--accent);"></span>
+              <a id="action-sheet-link" class="btn btn-sm btn-outline" href="#" target="_blank" rel="noopener"
+                 style="display: none; text-decoration: none;">🧩 Open Sprite Sheet</a>
+            </div>
           </div>
 
           <div style="margin-top: 20px;">
@@ -854,7 +867,9 @@
               <span>${a.kind}</span> &bull;
               <span>${a.w}x${a.h}</span> &bull;
               <span>${a.provider}</span>
+              ${a.meta && a.meta.archetype ? `&bull; <span style="color: var(--accent);">${a.meta.archetype}</span>` : ''}
               ${a.meta && a.meta.actions ? `&bull; <span style="color: var(--accent); font-weight: 600;">✦ ${Object.keys(a.meta.actions).length} actions</span>` : ''}
+              ${a.meta && a.meta.quality_scores && Number.isFinite(a.meta.quality_scores[a.meta.selected_variant]?.score) ? `&bull; <span title="auto-picked variant ${a.meta.selected_variant}">Q${Math.round(a.meta.quality_scores[a.meta.selected_variant].score)}</span>` : ''}
             </div>
             <div class="card-actions">
               <button class="btn btn-outline btn-sm" onclick="inspectAsset('${a.id}')">Inspect</button>
@@ -939,6 +954,7 @@
         payload.seed = parseInt(document.getElementById('gen-seed').value, 10);
         payload.n = parseInt(document.getElementById('gen-n').value, 10);
         payload.provider = document.getElementById('gen-provider').value;
+        payload.animate = document.getElementById('gen-animate').checked;
       } else {
         payload.fx_id = document.getElementById('gen-fx-id').value;
         payload.seed = parseInt(document.getElementById('gen-fx-seed').value, 10);
@@ -979,6 +995,7 @@
     }
 
     let currentActionState = 'idle';
+    const ALL_ACTIONS = ['idle', 'afk', 'walk', 'run', 'crouch', 'jump', 'attack', 'hurt', 'death'];
 
     async function loadReviewAsset() {
       const id = document.getElementById('review-select').value;
@@ -1001,19 +1018,33 @@
       });
       const img = document.getElementById('review-action-img');
       const statusMsg = document.getElementById('action-status-msg');
+      const rigBadge = document.getElementById('action-rig-badge');
+      const sheetLink = document.getElementById('action-sheet-link');
       if (!currentAsset) return;
 
       const actions = currentAsset.meta?.actions || {};
-      if (actions[act]) {
-        img.src = `/assets/${currentAsset.id}/anim_${act}.gif?t=${Date.now()}`;
+      const info = actions[act];
+      if (info) {
+        img.src = `/assets/${currentAsset.id}/${info.gif || 'anim_' + act + '.gif'}?t=${Date.now()}`;
         img.style.display = 'block';
-        statusMsg.textContent = `${act.toUpperCase()}: ${actions[act].frames} frames @ ${actions[act].duration_ms}ms per frame`;
+        const loopLabel = info.loop === false ? 'one-shot' : 'loop';
+        statusMsg.textContent = `${act.toUpperCase()} · ${info.frames} frames @ ${info.fps} fps · ${info.duration_ms}ms avg · ${loopLabel}` +
+          (info.note ? ` — ${info.note}` : '');
+        if (info.sheet_3x) {
+          sheetLink.href = `/assets/${currentAsset.id}/${info.sheet_3x}?t=${Date.now()}`;
+          sheetLink.style.display = 'inline-flex';
+        } else {
+          sheetLink.style.display = 'none';
+        }
       } else {
         // Fallback to preview.gif or idle
         img.src = `/assets/${currentAsset.id}/preview.gif?t=${Date.now()}`;
         img.style.display = 'block';
         statusMsg.textContent = `${act.toUpperCase()} not synthesized yet. Click "⚡ Synthesize All Actions" above!`;
+        sheetLink.style.display = 'none';
       }
+      const rig = currentAsset.meta?.archetype;
+      rigBadge.textContent = rig ? `auto-rig: ${rig}` : '';
     }
 
     async function synthesizeActionsForCurrent() {
@@ -1024,7 +1055,7 @@
         const res = await fetch(`/api/assets/${currentAsset.id}/animate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ actions: ['idle', 'walk', 'attack', 'hurt', 'death'], fps: 10 })
+          body: JSON.stringify({ actions: ALL_ACTIONS, fps: 0 })
         });
         if (res.ok) {
           await loadAssets();
@@ -1046,7 +1077,7 @@
         const res = await fetch(`/api/assets/${id}/animate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ actions: ['idle', 'walk', 'attack', 'hurt', 'death'], fps: 10 })
+          body: JSON.stringify({ actions: ALL_ACTIONS, fps: 0 })
         });
         if (res.ok) await loadAssets();
       } catch (err) {

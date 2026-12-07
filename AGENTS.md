@@ -34,7 +34,7 @@ Load the matching `skills/*/SKILL.md` before caption writing, effect authoring, 
 ```
 spritefxgen/  cli.py server.py config.py db.py queue.py pipeline.py
   providers/  base.py rdflow.py pixelfx.py imports.py fake.py
-  imaging/    normalize.py contactsheet.py packer.py palette.py
+  imaging/    normalize.py contactsheet.py packer.py palette.py animator.py quality.py
   review/     vlm.py rubric.py
   web/        index.html
 project/      project.json palette.hex assets/ fx/ atlases/ CREDITS.md sfxg.db
@@ -54,6 +54,8 @@ pip install -r vendor/rd-flow-64/requirements.txt
 pip install -e .[dev]        # typer fastapi uvicorn pillow numpy rectpack httpx + pytest ruff
 
 sfxg doctor                  # environment + vendor + weights check
+sfxg add "ember fox" --size 64 --provider rdflow --animate
+sfxg animate <id> --actions all          # nine tuned states, auto-rigged
 pytest -m "not gpu"          # default suite — must pass CPU-only, uses fake provider
 pytest -m gpu                # real generation gates, this machine only
 ruff check . && ruff format --check .

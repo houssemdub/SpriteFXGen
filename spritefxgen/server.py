@@ -9,9 +9,10 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import config, db, pipeline
+from .imaging.animator import ACTION_SPECS, ALL_ACTIONS
 
 app = FastAPI(title="SpriteFXGen API", version="0.1.0")
 HTML_PATH = Path(__file__).parent / "web" / "index.html"
@@ -56,11 +57,12 @@ class GenerateRequest(BaseModel):
     n: int = 4
     provider: str | None = None
     outline: bool = False
+    animate: bool = False
 
 
 class AnimateRequest(BaseModel):
-    actions: list[str] = ["idle", "walk", "attack", "hurt", "death"]
-    fps: int = 10
+    actions: list[str] = Field(default_factory=lambda: list(ALL_ACTIONS))
+    fps: int = 0
 
 
 class ExpandRequest(BaseModel):
@@ -78,6 +80,21 @@ def get_dashboard() -> FileResponse:
 @app.get("/api/health")
 def get_health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/actions")
+def get_actions() -> list[dict[str, Any]]:
+    """Action catalogue with tuned timing, for the dashboard's Action Studio."""
+    return [
+        {
+            "name": name,
+            "frames": spec.frames,
+            "fps": spec.fps,
+            "loop": spec.loop,
+            "note": spec.note,
+        }
+        for name, spec in ACTION_SPECS.items()
+    ]
 
 
 @app.get("/api/events")
@@ -157,8 +174,15 @@ def generate_asset_endpoint(req: GenerateRequest) -> dict[str, Any]:
             provider_name=req.provider,
             outline=req.outline,
         )
+        if req.animate:
+            asset = pipeline.animate_asset(ws, asset.id)
         broadcast_event({"type": "asset", "asset_id": asset.id, "status": asset.status})
-        return {"status": "ok", "asset_id": asset.id, "asset_status": asset.status}
+        return {
+            "status": "ok",
+            "asset_id": asset.id,
+            "asset_status": asset.status,
+            "actions": asset.meta.get("actions", {}),
+        }
     elif req.kind == "fx":
         if not req.fx_id:
             raise HTTPException(status_code=400, detail="fx_id required for fx generation")
